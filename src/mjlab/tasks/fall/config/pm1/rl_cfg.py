@@ -107,3 +107,12 @@ def pm1_falling_amp_protective_finetune_runner_cfg() -> RslRlOnPolicyRunnerCfg:
   cfg.max_iterations = 10_000
   cfg.load_optimizer = False
   return cfg
+
+
+def pm1_falling_amp_contact_peak_finetune_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+  """AMP runner config for substep-peak contact-force finetuning (resume from a base run)."""
+  cfg = pm1_falling_amp_protective_finetune_runner_cfg()
+  cfg.experiment_name = "pm1_falling_amp_contact_peak_finetune"
+  cfg.save_interval = 1000
+  cfg.max_iterations = 5_000
+  return cfg

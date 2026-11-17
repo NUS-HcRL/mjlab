@@ -95,6 +95,11 @@ class ContactSensorCfg(SensorCfg):
   track_air_time: bool = False
   global_frame: bool = False
   debug: bool = False
+  peak_force_substeps: int = 0
+  """If > 0, ``data.force`` returns, per slot, the force with the largest norm seen
+  over the last ``peak_force_substeps`` physics substeps (``update()`` calls) instead of
+  the instantaneous value at the final substep. Set it to the env ``decimation`` so
+  rewards/terminations see short impact peaks that fall between env steps."""
 
   def build(self) -> ContactSensor:
     return ContactSensor(self)
@@ -167,6 +172,8 @@ class ContactSensor(Sensor[ContactData]):
     self._data: mjwarp.Data | None = None
     self._device: str | None = None
     self._air_time_state: _AirTimeState | None = None
+    self._peak_force: torch.Tensor | None = None
+    self._peak_substep: int = 0
 
   def edit_spec(self, scene_spec: mujoco.MjSpec, entities: dict[str, Entity]) -> None:
     """Expand patterns and add MuJoCo sensors (one per primary x field pair)."""
@@ -235,9 +242,13 @@ class ContactSensor(Sensor[ContactData]):
       out.last_air_time = self._air_time_state.last_air_time
       out.current_contact_time = self._air_time_state.current_contact_time
       out.last_contact_time = self._air_time_state.last_contact_time
+    if self._peak_force is not None and out.force is not None:
+      out.force = self._peak_force
     return out
 
   def reset(self, env_ids: torch.Tensor | slice | None = None) -> None:
+    if self._peak_force is not None:
+      self._peak_force[slice(None) if env_ids is None else env_ids] = 0.0
     if self._air_time_state is None:
       return
 
@@ -256,6 +267,21 @@ class ContactSensor(Sensor[ContactData]):
     del dt  # Unused.
     if self._air_time_state is not None:
       self._update_air_time_tracking()
+    if self.cfg.peak_force_substeps > 0 and "force" in self.cfg.fields:
+      self._update_peak_force()
+
+  def _update_peak_force(self) -> None:
+    force = self._extract_sensor_data().force
+    assert force is not None
+    if self._peak_force is None or self._peak_substep % self.cfg.peak_force_substeps == 0:
+      # First substep of a new env step: start a fresh window.
+      self._peak_force = force.clone()
+    else:
+      larger = torch.linalg.vector_norm(force, dim=-1) > torch.linalg.vector_norm(
+        self._peak_force, dim=-1
+      )
+      self._peak_force = torch.where(larger.unsqueeze(-1), force, self._peak_force)
+    self._peak_substep += 1
 
   def compute_first_contact(self, dt: float, abs_tol: float = 1.0e-8) -> torch.Tensor:
     """Returns [B, N] bool: True for contacts established within last dt seconds."""

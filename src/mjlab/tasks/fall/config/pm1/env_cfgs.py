@@ -98,6 +98,7 @@ def pm1_flat_falling_env_cfg(
   use_data_reset_obs_history: bool = False,
   protective_finetune: bool = False,
   freeze_curriculum: bool = False,
+  contact_peak_finetune: bool = False,
 ) -> ManagerBasedRlEnvCfg:
   """Create PM1 flat terrain fall (joint-state tracking) configuration.
 
@@ -105,7 +106,18 @@ def pm1_flat_falling_env_cfg(
     does not use base_lin_vel or motion anchor, so this has no effect.
   freeze_curriculum: If True, keep curriculum terms at their final stages from
     step 0 (no protective-finetune reward / robot changes).
+  contact_peak_finetune: Finetune for sim2sim impact robustness:
+    - contact force = peak over the physics substeps of each env step (the default
+      snapshot at the last substep misses ~half of the >=400N impacts);
+    - tighter forbidden-body force thresholds (target: < 400 N);
+    - data reset from recorded walking->fall policy-switch states (with obs history),
+      matching how the deployed controller hands over to the fall policy;
+    - curriculum frozen at its final stage.
   """
+  if contact_peak_finetune:
+    use_data_reset = True
+    use_data_reset_obs_history = True
+    freeze_curriculum = True
   del (
     has_state_estimation
   )  # Unused for fall; policy has no motion anchor / base_lin_vel
@@ -145,6 +157,9 @@ def pm1_flat_falling_env_cfg(
     track_air_time=True,
   )
 
+  if contact_peak_finetune:
+    body_contact_force_cfg.peak_force_substeps = cfg.decimation
+
   cfg.scene.sensors = (
     self_collision_cfg,
     body_contact_force_cfg,
@@ -182,6 +197,14 @@ def pm1_flat_falling_env_cfg(
     "LINK_ELBOW_END_L": 200.0,
     "LINK_ELBOW_END_R": 200.0,
   }
+  if contact_peak_finetune:
+    forbidden_termination_force_thresholds.update({
+      "LINK_HEAD_YAW": 400.0,
+      "LINK_TORSO_YAW": 600.0,
+      "LINK_ELBOW_END_L": 500.0,
+      "LINK_ELBOW_END_R": 500.0,
+    })
+    forbidden_reward_force_thresholds["LINK_TORSO_YAW"] = 300.0
   contact_reward_force_scales = {
     **forbidden_reward_force_thresholds,
     "LINK_SHOULDER_ROLL_L": 500.0,
@@ -241,7 +264,9 @@ def pm1_flat_falling_env_cfg(
     if use_data_reset
     else ()
   )
-  cfg.events["reset_base"].params["data_probability"] = 0.15 if use_data_reset else 0.0
+  cfg.events["reset_base"].params["data_probability"] = (
+    (0.3 if contact_peak_finetune else 0.15) if use_data_reset else 0.0
+  )
   cfg.events["reset_base"].params["use_data_reset_obs_history"] = (
     use_data_reset_obs_history
   )
