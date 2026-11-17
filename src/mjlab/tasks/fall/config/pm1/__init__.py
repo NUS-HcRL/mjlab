@@ -65,3 +65,17 @@ register_mjlab_task(
   rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
   runner_cls=MjlabAmpOnPolicyRunner,
 )
+
+# Round 2 (ft2): ros2 test left only hand_L 400-431 N in forward_left falls -> elbow_end
+# termination 500 -> 350 N (margin below the 400 N acceptance threshold).
+register_mjlab_task(
+  task_id="Mjlab-Falling-Flat-PM1-AMP-Contact-Peak-Finetune-2",
+  env_cfg=pm1_flat_falling_env_cfg(
+    contact_peak_finetune=True, contact_peak_elbow_end_term_force=350.0
+  ),
+  play_env_cfg=pm1_flat_falling_env_cfg(
+    play=True, contact_peak_finetune=True, contact_peak_elbow_end_term_force=350.0
+  ),
+  rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
+  runner_cls=MjlabAmpOnPolicyRunner,
+)

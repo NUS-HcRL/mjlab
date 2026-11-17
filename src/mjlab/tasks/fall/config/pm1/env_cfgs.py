@@ -99,6 +99,7 @@ def pm1_flat_falling_env_cfg(
   protective_finetune: bool = False,
   freeze_curriculum: bool = False,
   contact_peak_finetune: bool = False,
+  contact_peak_elbow_end_term_force: float = 500.0,
 ) -> ManagerBasedRlEnvCfg:
   """Create PM1 flat terrain fall (joint-state tracking) configuration.
 
@@ -201,8 +202,8 @@ def pm1_flat_falling_env_cfg(
     forbidden_termination_force_thresholds.update({
       "LINK_HEAD_YAW": 400.0,
       "LINK_TORSO_YAW": 600.0,
-      "LINK_ELBOW_END_L": 500.0,
-      "LINK_ELBOW_END_R": 500.0,
+      "LINK_ELBOW_END_L": contact_peak_elbow_end_term_force,
+      "LINK_ELBOW_END_R": contact_peak_elbow_end_term_force,
     })
     forbidden_reward_force_thresholds["LINK_TORSO_YAW"] = 300.0
   contact_reward_force_scales = {
