@@ -376,6 +376,13 @@ def _load_motion_reset_csv(
   )
   if pre_history is not None:
     dataset.update(pre_history)
+  # ros2 push still acting when AMP took over (walk-push data): seconds left of the
+  # push at the switch, along ``direction`` (0 = none / column missing).
+  dataset["push_residual_s"] = torch.tensor(
+    [float(row.get("push_residual_s") or 0.0) for row in rows],
+    dtype=torch.float32,
+    device=device,
+  )
   # Trip step direction from the ros2 scenario name (0 = none).
   dataset["trip_dir"] = torch.tensor(
     [_trip_dir_from_scenario(row.get("scenario", "")) for row in rows],
@@ -504,6 +511,9 @@ def _get_motion_reset_pool(
     "joint_vel": torch.cat([motion["joint_vel"] for motion in datasets], dim=0),
     "push_direction_w": torch.cat(
       [motion["push_direction_w"] for motion in datasets], dim=0
+    ),
+    "push_residual_s": torch.cat(
+      [motion["push_residual_s"] for motion in datasets], dim=0
     ),
     "has_pre_history": torch.cat(
       [motion["has_pre_history"] for motion in datasets], dim=0
@@ -944,6 +954,7 @@ def _sample_motion_states(
       )
   _slip_reset_mask(env)[env_ids] = motion_pool["is_slip"][state_ids]
   _trip_dir(env)[env_ids] = motion_pool["trip_dir"][state_ids]
+  _push_residual_s(env)[env_ids] = motion_pool["push_residual_s"][state_ids]
   if perturbation_scale is None:
     perturbation_scale = torch.ones(len(env_ids), device=env.device)
   else:
@@ -1197,6 +1208,18 @@ def _slip_reset_mask(env: ManagerBasedRlEnv) -> torch.Tensor:
     mask = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
     setattr(env, _SLIP_RESET_MASK_ATTR, mask)
   return mask
+
+
+_PUSH_RESIDUAL_ATTR = "_fall_push_residual_s"
+
+
+def _push_residual_s(env: ManagerBasedRlEnv) -> torch.Tensor:
+  """Per-env seconds of ros2 push still to apply after a data reset (walk-push)."""
+  r = getattr(env, _PUSH_RESIDUAL_ATTR, None)
+  if not isinstance(r, torch.Tensor) or r.shape != (env.num_envs,):
+    r = torch.zeros(env.num_envs, dtype=torch.float32, device=env.device)
+    setattr(env, _PUSH_RESIDUAL_ATTR, r)
+  return r
 
 
 def _draw_pool_rows(
@@ -1453,6 +1476,7 @@ def reset_root_state_mixed(
   pool_row[env_ids] = -1
   _slip_reset_mask(env)[env_ids] = False
   _trip_dir(env)[env_ids] = 0
+  _push_residual_s(env)[env_ids] = 0.0
 
   use_data = torch.zeros(len(env_ids), dtype=torch.bool, device=env.device)
   if motion_files and data_probability > 0.0:
@@ -1775,6 +1799,7 @@ def apply_external_force_torque_axiswise_pulse(
   data_direction_force_magnitude_range: tuple[float, float] | None = None,
   data_direction_force_probability: float = 1.0,
   data_direction_duration_steps_range: tuple[int, int] | None = None,
+  data_residual_force_magnitude: float | None = None,
   cooldown_steps: int = 0,
   preserve_data_reset_states: bool = True,
   asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
@@ -1790,6 +1815,11 @@ def apply_external_force_torque_axiswise_pulse(
   ``data_direction_force_magnitude_range`` is set, data resets use that pulse
   instead of the random axiswise force. Missing direction metadata disables the
   data-reset pulse for the affected environment.
+
+  ``data_residual_force_magnitude``: data resets whose row has ``push_residual_s`` > 0
+  (ros2 walk-push: the 0.4 s push was still acting when AMP took over) instead get
+  this force along their direction for exactly that many seconds, replaying the
+  rest of the ros2 push.
   """
   steps_left = getattr(env, _FORCE_PULSE_STEPS_LEFT_ATTR, None)
   if steps_left is None or not isinstance(steps_left, torch.Tensor):
@@ -1972,6 +2002,29 @@ def apply_external_force_torque_axiswise_pulse(
   data_target_env_ids = just_reset_env_ids[data_mask[just_reset_env_ids]]
   if data_target_env_ids.numel() == 0:
     return
+  if data_residual_force_magnitude is not None:
+    residual_s = _push_residual_s(env)[data_target_env_ids]
+    has_dir = (
+      torch.linalg.vector_norm(data_direction_w[data_target_env_ids], dim=-1) > 1e-6
+    )
+    res_steps = torch.round(residual_s / env.step_dt).long()
+    res_mask = has_dir & (res_steps > 0)
+    res_ids = data_target_env_ids[res_mask]
+    if res_ids.numel() > 0:
+      mag = float(data_residual_force_magnitude)
+      apply_external_force_directional(
+        env=env,
+        env_ids=res_ids,
+        direction_w=data_direction_w[res_ids],
+        magnitude_range=(mag, mag),
+        asset_cfg=asset_cfg,
+      )
+      steps_left[res_ids] = res_steps[res_mask]
+      if cooldown_steps > 0:
+        cooldown_left[res_ids] = int(cooldown_steps)
+    data_target_env_ids = data_target_env_ids[~res_mask]
+    if data_target_env_ids.numel() == 0:
+      return
   valid_direction = (
     torch.linalg.vector_norm(data_direction_w[data_target_env_ids], dim=-1) > 1e-6
   )

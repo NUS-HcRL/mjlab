@@ -124,6 +124,10 @@ def pm1_flat_falling_env_cfg(
     shares 0.25/0.25/0.2). 2 = ft5: slip lowers the friction of the ground and of every
     robot geom, as the ros2 slip scenario does (hands/torso slide too), and shares
     0.3/0.3/0.15.
+    3 = ft6: v2 + walk-push replay of the rest of the ros2 push (reset CSVs from
+    ``data/fall_with_obs_history_v3``: walk-push rows carry ``direction`` and
+    ``push_residual_s``; 200 N on LINK_TORSO_YAW for that long, as in ros2 where the
+    0.4 s push is usually still acting at the AMP takeover); shares 0.3/0.3/0.25.
   """
   if contact_peak_finetune:
     use_data_reset = True
@@ -288,11 +292,20 @@ def pm1_flat_falling_env_cfg(
     # Share of data resets drawn from each category; the rest are uniform over
     # the whole pool. All episodes: slip 12.5%, trip 12.5%, walk-push 10%.
     v2 = scenario_version >= 2
+    v3 = scenario_version >= 3
     cfg.events["reset_base"].params["data_category_probabilities"] = (
-      {"slip": 0.3, "trip": 0.3, "walkpush": 0.15}
+      {"slip": 0.3, "trip": 0.3, "walkpush": 0.25}
+      if v3
+      else {"slip": 0.3, "trip": 0.3, "walkpush": 0.15}
       if v2
       else {"slip": 0.25, "trip": 0.25, "walkpush": 0.2}
     )
+    if v3:
+      v3_dir = Path(__file__).resolve().parents[6] / "data" / "fall_with_obs_history_v3"
+      cfg.events["reset_base"].params["motion_files"] = tuple(
+        str(p) for p in sorted(v3_dir.glob("*.csv"))
+      )
+      cfg.events["push_force_pulse"].params["data_residual_force_magnitude"] = 200.0
     cfg.events["slip_friction"] = EventTermCfg(
       func=mdp.randomize_slip_friction,
       mode="reset",
