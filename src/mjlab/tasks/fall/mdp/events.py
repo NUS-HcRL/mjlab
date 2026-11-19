@@ -376,6 +376,12 @@ def _load_motion_reset_csv(
   )
   if pre_history is not None:
     dataset.update(pre_history)
+  # Trip step direction from the ros2 scenario name (0 = none).
+  dataset["trip_dir"] = torch.tensor(
+    [_trip_dir_from_scenario(row.get("scenario", "")) for row in rows],
+    dtype=torch.long,
+    device=device,
+  )
 
   valid_rows = torch.isfinite(dataset["root_state"]).all(dim=-1)
   valid_rows &= torch.isfinite(dataset["joint_pos"]).all(dim=-1)
@@ -469,19 +475,30 @@ def _get_motion_reset_pool(
   if not datasets:
     raise ValueError("data reset requested but no motion files were configured.")
 
-  # Rows from files whose name contains "slip" are low-friction slip takeover states.
-  is_slip = torch.cat([
-    torch.full(
-      (motion["root_state"].shape[0],),
-      "slip" in path.rsplit("/", 1)[-1].lower(),
-      dtype=torch.bool,
-      device=device,
-    )
-    for path, motion in zip(motion_files, datasets, strict=True)
-  ])
+  # Categories come from the file name: "*slip*" = low-friction slip takeover states,
+  # "*trip*" = trip-over-step states (step pose from the per-row scenario),
+  # "*walkpush*" = walking-push takeover states.
+  def _flag(key: str) -> torch.Tensor:
+    return torch.cat([
+      torch.full(
+        (motion["root_state"].shape[0],),
+        key in path.rsplit("/", 1)[-1].lower(),
+        dtype=torch.bool,
+        device=device,
+      )
+      for path, motion in zip(motion_files, datasets, strict=True)
+    ])
 
+  trip_dir = torch.cat([motion["trip_dir"] for motion in datasets], dim=0)
+  trip_dir = torch.where(_flag("trip"), trip_dir, torch.zeros_like(trip_dir))
   cached = {
-    "is_slip": is_slip,
+    "is_slip": _flag("slip"),
+    "trip_dir": trip_dir,
+    "category": {
+      "slip": _flag("slip"),
+      "trip": trip_dir > 0,
+      "walkpush": _flag("walkpush"),
+    },
     "root_state": torch.cat([motion["root_state"] for motion in datasets], dim=0),
     "joint_pos": torch.cat([motion["joint_pos"] for motion in datasets], dim=0),
     "joint_vel": torch.cat([motion["joint_vel"] for motion in datasets], dim=0),
@@ -887,7 +904,7 @@ def _sample_motion_states(
   use_data_reset_obs_history: bool,
   state_ids: torch.Tensor | None = None,
   perturbation_scale: torch.Tensor | None = None,
-  data_slip_probability: float = 0.0,
+  data_category_probabilities: dict[str, float] | None = None,
 ) -> tuple[
   torch.Tensor,
   torch.Tensor,
@@ -917,15 +934,16 @@ def _sample_motion_states(
     raise ValueError("data reset requested but loaded motion files contain no states.")
 
   if state_ids is None:
-    state_ids = _draw_pool_rows(motion_pool, len(env_ids), data_slip_probability)
+    state_ids = _draw_pool_rows(motion_pool, len(env_ids), data_category_probabilities)
   else:
     state_ids = state_ids.to(device=env.device, dtype=torch.long).clone()
     invalid_state = (state_ids < 0) | (state_ids >= root_state_pool.shape[0])
     if invalid_state.any():
       state_ids[invalid_state] = _draw_pool_rows(
-        motion_pool, int(invalid_state.sum().item()), data_slip_probability
+        motion_pool, int(invalid_state.sum().item()), data_category_probabilities
       )
   _slip_reset_mask(env)[env_ids] = motion_pool["is_slip"][state_ids]
+  _trip_dir(env)[env_ids] = motion_pool["trip_dir"][state_ids]
   if perturbation_scale is None:
     perturbation_scale = torch.ones(len(env_ids), device=env.device)
   else:
@@ -1182,20 +1200,111 @@ def _slip_reset_mask(env: ManagerBasedRlEnv) -> torch.Tensor:
 
 
 def _draw_pool_rows(
-  motion_pool: dict[str, torch.Tensor], n: int, slip_probability: float
+  motion_pool: dict, n: int, category_probabilities: dict[str, float] | None
 ) -> torch.Tensor:
-  """Uniform pool rows; with ``slip_probability`` draw from slip rows instead."""
+  """Uniform pool rows, except a ``category_probabilities[c]`` share drawn uniformly
+  from the rows of category ``c`` (see ``_get_motion_reset_pool``)."""
   num_rows = motion_pool["root_state"].shape[0]
   device = motion_pool["root_state"].device
   rows = torch.randint(0, num_rows, (n,), device=device)
-  slip_rows = torch.nonzero(motion_pool["is_slip"], as_tuple=False).squeeze(-1)
-  if slip_probability > 0.0 and slip_rows.numel() > 0 and n > 0:
-    pick = torch.rand(n, device=device) < float(slip_probability)
-    if pick.any():
-      rows[pick] = slip_rows[
-        torch.randint(0, slip_rows.numel(), (int(pick.sum().item()),), device=device)
-      ]
+  if not category_probabilities or n == 0:
+    return rows
+  u = torch.rand(n, device=device)
+  lo = 0.0
+  for cat, prob in category_probabilities.items():
+    cat_rows = torch.nonzero(motion_pool["category"][cat], as_tuple=False).squeeze(-1)
+    pick = (u >= lo) & (u < lo + float(prob))
+    lo += float(prob)
+    if cat_rows.numel() == 0 or not pick.any():
+      continue
+    rows[pick] = cat_rows[
+      torch.randint(0, cat_rows.numel(), (int(pick.sum().item()),), device=device)
+    ]
+  if lo > 1.0:
+    raise ValueError(f"category probabilities sum to {lo} > 1")
   return rows
+
+
+def _trip_dir_from_scenario(scenario: str) -> int:
+  for code, key in enumerate(("trip_vx+1", "trip_vx-1", "trip_vy+1", "trip_vy-1"), 1):
+    if key in scenario:
+      return code
+  return 0
+
+
+_TRIP_DIR_ATTR = "_fall_trip_dir"
+# ros2 S4 step (environment/terrain.xml): centre 1.5 m ahead along the walking
+# direction, half-size 0.075 x 5.0 x 0.075, long side perpendicular to the walk.
+TRIP_STEP_HALF_SIZE = 0.075
+TRIP_STEP_HALF_LENGTH = 5.0
+TRIP_STEP_DISTANCE = 1.5
+TRIP_STEP_PARK_Z = -5.0
+
+
+def _trip_dir(env: ManagerBasedRlEnv) -> torch.Tensor:
+  d = getattr(env, _TRIP_DIR_ATTR, None)
+  if not isinstance(d, torch.Tensor) or d.shape != (env.num_envs,):
+    d = torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
+    setattr(env, _TRIP_DIR_ATTR, d)
+  return d
+
+
+def add_trip_steps_to_spec(spec) -> None:
+  """Scene ``spec_fn``: two boxes on the terrain body (counted as ground by contact
+  sensors), parked below the floor until ``place_trip_step`` moves one into place."""
+  import mujoco
+
+  terrain = spec.body("terrain")
+  h, L = TRIP_STEP_HALF_SIZE, TRIP_STEP_HALF_LENGTH
+  for name, size in (("trip_step_x", (h, L, h)), ("trip_step_y", (L, h, h))):
+    terrain.add_geom(
+      name=name,
+      type=mujoco.mjtGeom.mjGEOM_BOX,
+      size=size,
+      pos=(0.0, 0.0, TRIP_STEP_PARK_Z),
+      rgba=(0.8, 0.3, 0.2, 1.0),
+    )
+
+
+def place_trip_step(
+  env: ManagerBasedRlEnv,
+  env_ids: torch.Tensor | None,
+  field: str = "geom_pos",
+) -> None:
+  """Reset event: put the step where it was in ros2 for trip-state episodes.
+
+  ``field`` must stay "geom_pos": with ``domain_randomization=True`` it makes the
+  event manager expand geom_pos per env.
+  """
+  import mujoco
+
+  del field
+  if env_ids is None:
+    env_ids = torch.arange(env.num_envs, device=env.device)
+  env_ids = env_ids.to(device=env.device, dtype=torch.long)
+  if len(env_ids) == 0:
+    return
+  mj_model = env.sim.mj_model
+  gx = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_GEOM, "trip_step_x")
+  gy = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_GEOM, "trip_step_y")
+  d = _trip_dir(env)[env_ids]
+  origin = env.scene.env_origins[env_ids]
+  park = origin.clone()
+  park[:, 2] = TRIP_STEP_PARK_Z
+  h, D = TRIP_STEP_HALF_SIZE, TRIP_STEP_DISTANCE
+  offs = torch.tensor(
+    [[0, 0, 0], [D, 0, h], [-D, 0, h], [0, D, h], [0, -D, h]],
+    dtype=torch.float32,
+    device=env.device,
+  )
+  placed = origin + offs[d]
+  new_x = torch.where(((d == 1) | (d == 2)).unsqueeze(-1), placed, park)
+  new_y = torch.where(((d == 3) | (d == 4)).unsqueeze(-1), placed, park)
+  # mujoco_warp computes geom_xpos of static (world-welded) geoms only once in
+  # make_data, so write the world position into data as well as the model.
+  for arr in (env.sim.model.geom_pos, env.sim.data.geom_xpos):
+    arr[env_ids, gx] = new_x
+    arr[env_ids, gy] = new_y
 
 
 def randomize_slip_friction(
@@ -1207,7 +1316,7 @@ def randomize_slip_friction(
 ) -> None:
   """Low ground/foot sliding friction for slip-reset episodes (reset event).
 
-  Envs reset from a slip takeover state (see ``data_slip_probability``), plus a
+  Envs reset from a slip takeover state (see ``data_category_probabilities["slip"]``), plus a
   random ``other_probability`` fraction of the rest, get terrain and foot sliding
   friction ~ U(friction_range) for the episode; all others get back the values the
   model had when this term first ran (i.e. after startup randomization). MuJoCo uses
@@ -1284,7 +1393,7 @@ def reset_root_state_mixed(
   adaptive_failure_term_names: Sequence[str] = ("forbidden_body_contact_force",),
   asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
   stable_standing_probability: float = 0.0,
-  data_slip_probability: float = 0.0,
+  data_category_probabilities: dict[str, float] | None = None,
 ) -> dict[str, torch.Tensor]:
   """Reset from complete stable/data states and replay failed neighborhoods."""
   if not 0.0 <= stable_standing_probability <= 1.0:
@@ -1341,6 +1450,7 @@ def reset_root_state_mixed(
   pending[env_ids] = False
   pool_row[env_ids] = -1
   _slip_reset_mask(env)[env_ids] = False
+  _trip_dir(env)[env_ids] = 0
 
   use_data = torch.zeros(len(env_ids), dtype=torch.bool, device=env.device)
   if motion_files and data_probability > 0.0:
@@ -1450,7 +1560,7 @@ def reset_root_state_mixed(
       use_data_reset_obs_history=use_data_reset_obs_history,
       state_ids=requested_state_ids,
       perturbation_scale=perturbation_scale,
-      data_slip_probability=data_slip_probability,
+      data_category_probabilities=data_category_probabilities,
     )
     reset_data_direction_w[data_env_ids] = data_direction_w
     _write_state_and_forward(
