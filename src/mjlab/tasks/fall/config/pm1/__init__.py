@@ -91,3 +91,15 @@ register_mjlab_task(
   rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
   runner_cls=MjlabAmpOnPolicyRunner,
 )
+
+register_mjlab_task(
+  task_id="Mjlab-Falling-Flat-PM1-AMP-Contact-Peak-Finetune-Slip",
+  env_cfg=pm1_flat_falling_env_cfg(
+    contact_peak_finetune=True, contact_peak_elbow_end_term_force=200.0, slip_finetune=True
+  ),
+  play_env_cfg=pm1_flat_falling_env_cfg(
+    play=True, contact_peak_finetune=True, contact_peak_elbow_end_term_force=200.0, slip_finetune=True
+  ),
+  rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
+  runner_cls=MjlabAmpOnPolicyRunner,
+)

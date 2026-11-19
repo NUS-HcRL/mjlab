@@ -469,7 +469,19 @@ def _get_motion_reset_pool(
   if not datasets:
     raise ValueError("data reset requested but no motion files were configured.")
 
+  # Rows from files whose name contains "slip" are low-friction slip takeover states.
+  is_slip = torch.cat([
+    torch.full(
+      (motion["root_state"].shape[0],),
+      "slip" in path.rsplit("/", 1)[-1].lower(),
+      dtype=torch.bool,
+      device=device,
+    )
+    for path, motion in zip(motion_files, datasets, strict=True)
+  ])
+
   cached = {
+    "is_slip": is_slip,
     "root_state": torch.cat([motion["root_state"] for motion in datasets], dim=0),
     "joint_pos": torch.cat([motion["joint_pos"] for motion in datasets], dim=0),
     "joint_vel": torch.cat([motion["joint_vel"] for motion in datasets], dim=0),
@@ -875,6 +887,7 @@ def _sample_motion_states(
   use_data_reset_obs_history: bool,
   state_ids: torch.Tensor | None = None,
   perturbation_scale: torch.Tensor | None = None,
+  data_slip_probability: float = 0.0,
 ) -> tuple[
   torch.Tensor,
   torch.Tensor,
@@ -904,22 +917,15 @@ def _sample_motion_states(
     raise ValueError("data reset requested but loaded motion files contain no states.")
 
   if state_ids is None:
-    state_ids = torch.randint(
-      low=0,
-      high=root_state_pool.shape[0],
-      size=(len(env_ids),),
-      device=env.device,
-    )
+    state_ids = _draw_pool_rows(motion_pool, len(env_ids), data_slip_probability)
   else:
     state_ids = state_ids.to(device=env.device, dtype=torch.long).clone()
     invalid_state = (state_ids < 0) | (state_ids >= root_state_pool.shape[0])
     if invalid_state.any():
-      state_ids[invalid_state] = torch.randint(
-        low=0,
-        high=root_state_pool.shape[0],
-        size=(int(invalid_state.sum().item()),),
-        device=env.device,
+      state_ids[invalid_state] = _draw_pool_rows(
+        motion_pool, int(invalid_state.sum().item()), data_slip_probability
       )
+  _slip_reset_mask(env)[env_ids] = motion_pool["is_slip"][state_ids]
   if perturbation_scale is None:
     perturbation_scale = torch.ones(len(env_ids), device=env.device)
   else:
@@ -1163,6 +1169,90 @@ def _write_state_and_forward(
   env.sim.forward()
 
 
+_SLIP_RESET_MASK_ATTR = "_fall_slip_reset_mask"
+
+
+def _slip_reset_mask(env: ManagerBasedRlEnv) -> torch.Tensor:
+  """Per-env flag: current episode was reset from a slip takeover state."""
+  mask = getattr(env, _SLIP_RESET_MASK_ATTR, None)
+  if not isinstance(mask, torch.Tensor) or mask.shape != (env.num_envs,):
+    mask = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    setattr(env, _SLIP_RESET_MASK_ATTR, mask)
+  return mask
+
+
+def _draw_pool_rows(
+  motion_pool: dict[str, torch.Tensor], n: int, slip_probability: float
+) -> torch.Tensor:
+  """Uniform pool rows; with ``slip_probability`` draw from slip rows instead."""
+  num_rows = motion_pool["root_state"].shape[0]
+  device = motion_pool["root_state"].device
+  rows = torch.randint(0, num_rows, (n,), device=device)
+  slip_rows = torch.nonzero(motion_pool["is_slip"], as_tuple=False).squeeze(-1)
+  if slip_probability > 0.0 and slip_rows.numel() > 0 and n > 0:
+    pick = torch.rand(n, device=device) < float(slip_probability)
+    if pick.any():
+      rows[pick] = slip_rows[
+        torch.randint(0, slip_rows.numel(), (int(pick.sum().item()),), device=device)
+      ]
+  return rows
+
+
+def randomize_slip_friction(
+  env: ManagerBasedRlEnv,
+  env_ids: torch.Tensor | None,
+  friction_range: tuple[float, float] = (0.05, 0.2),
+  other_probability: float = 0.0,
+  geom_name_pattern: str = r"^(terrain.*|.*collision_(left|right)_foot(_toe)?)$",
+) -> None:
+  """Low ground/foot sliding friction for slip-reset episodes (reset event).
+
+  Envs reset from a slip takeover state (see ``data_slip_probability``), plus a
+  random ``other_probability`` fraction of the rest, get terrain and foot sliding
+  friction ~ U(friction_range) for the episode; all others get back the values the
+  model had when this term first ran (i.e. after startup randomization). MuJoCo uses
+  the max of the two geoms' friction, so lowering both only makes the feet slip;
+  other links keep their own friction, as in the ros2 slip scenario.
+  """
+  import re
+
+  import mujoco
+
+  if env_ids is None:
+    env_ids = torch.arange(env.num_envs, device=env.device)
+  env_ids = env_ids.to(device=env.device, dtype=torch.long)
+  cache = getattr(env, "_fall_slip_friction_cache", None)
+  if cache is None:
+    mj_model = env.sim.mj_model
+    names = [
+      mujoco.mj_id2name(mj_model, mujoco.mjtObj.mjOBJ_GEOM, g) or ""
+      for g in range(mj_model.ngeom)
+    ]
+    rx = re.compile(geom_name_pattern)
+    geom_ids = torch.tensor(
+      [g for g, n in enumerate(names) if rx.match(n)], device=env.device
+    )
+    if geom_ids.numel() == 0:
+      raise ValueError(f"randomize_slip_friction: no geom matches {geom_name_pattern}")
+    default = env.sim.model.geom_friction[:, geom_ids, 0].clone()
+    cache = (geom_ids, default)
+    setattr(env, "_fall_slip_friction_cache", cache)
+  geom_ids, default = cache
+  if len(env_ids) == 0:
+    return
+  slip = _slip_reset_mask(env)[env_ids].clone()
+  if other_probability > 0.0:
+    slip |= torch.rand(len(env_ids), device=env.device) < float(other_probability)
+  values = default[env_ids].clone()
+  if slip.any():
+    low = sample_uniform(
+      friction_range[0], friction_range[1], (int(slip.sum().item()), 1), device=env.device
+    )
+    values[slip] = low.expand(-1, geom_ids.numel())
+  grid_e, grid_g = torch.meshgrid(env_ids, geom_ids, indexing="ij")
+  env.sim.model.geom_friction[grid_e, grid_g, 0] = values
+
+
 def reset_root_state_mixed(
   env: ManagerBasedRlEnv,
   env_ids: torch.Tensor | None,
@@ -1194,6 +1284,7 @@ def reset_root_state_mixed(
   adaptive_failure_term_names: Sequence[str] = ("forbidden_body_contact_force",),
   asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
   stable_standing_probability: float = 0.0,
+  data_slip_probability: float = 0.0,
 ) -> dict[str, torch.Tensor]:
   """Reset from complete stable/data states and replay failed neighborhoods."""
   if not 0.0 <= stable_standing_probability <= 1.0:
@@ -1249,6 +1340,7 @@ def reset_root_state_mixed(
   assert isinstance(pool_row, torch.Tensor)
   pending[env_ids] = False
   pool_row[env_ids] = -1
+  _slip_reset_mask(env)[env_ids] = False
 
   use_data = torch.zeros(len(env_ids), dtype=torch.bool, device=env.device)
   if motion_files and data_probability > 0.0:
@@ -1358,6 +1450,7 @@ def reset_root_state_mixed(
       use_data_reset_obs_history=use_data_reset_obs_history,
       state_ids=requested_state_ids,
       perturbation_scale=perturbation_scale,
+      data_slip_probability=data_slip_probability,
     )
     reset_data_direction_w[data_env_ids] = data_direction_w
     _write_state_and_forward(

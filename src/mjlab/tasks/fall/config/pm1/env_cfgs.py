@@ -100,6 +100,7 @@ def pm1_flat_falling_env_cfg(
   freeze_curriculum: bool = False,
   contact_peak_finetune: bool = False,
   contact_peak_elbow_end_term_force: float = 500.0,
+  slip_finetune: bool = False,
 ) -> ManagerBasedRlEnvCfg:
   """Create PM1 flat terrain fall (joint-state tracking) configuration.
 
@@ -114,6 +115,9 @@ def pm1_flat_falling_env_cfg(
     - data reset from recorded walking->fall policy-switch states (with obs history),
       matching how the deployed controller hands over to the fall policy;
     - curriculum frozen at its final stage.
+  slip_finetune: On top of contact_peak_finetune, oversample slip takeover states
+    (reset CSVs named ``*slip*``) and give those episodes low ground/foot friction,
+    matching the ros2 slip scenario (ground + foot friction 0.1, no push).
   """
   if contact_peak_finetune:
     use_data_reset = True
@@ -271,6 +275,17 @@ def pm1_flat_falling_env_cfg(
   cfg.events["reset_base"].params["use_data_reset_obs_history"] = (
     use_data_reset_obs_history
   )
+  if slip_finetune:
+    if not contact_peak_finetune:
+      raise ValueError("slip_finetune requires contact_peak_finetune=True")
+    cfg.events["reset_base"].params["data_probability"] = 0.4
+    # Fraction of data resets drawn from slip states.
+    cfg.events["reset_base"].params["data_slip_probability"] = 0.35
+    cfg.events["slip_friction"] = EventTermCfg(
+      func=mdp.randomize_slip_friction,
+      mode="reset",
+      params={"friction_range": (0.05, 0.2), "other_probability": 0.05},
+    )
   # cfg.events["reset_base"].params["motion_files"] = ("data/fall_with_obs_history/policy_switch_walking_combined.csv",)
   cfg.events["reset_base"].params["data_root_body_name"] = "LINK_BASE"
   # AMP: expert ``.npz`` only (do not mix with reset CSV pool above).
