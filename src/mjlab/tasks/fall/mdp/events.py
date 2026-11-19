@@ -1312,16 +1312,18 @@ def randomize_slip_friction(
   env_ids: torch.Tensor | None,
   friction_range: tuple[float, float] = (0.05, 0.2),
   other_probability: float = 0.0,
-  geom_name_pattern: str = r"^(terrain.*|.*collision_(left|right)_foot(_toe)?)$",
+  geom_name_pattern: str = r"^(?!trip_step).*$",
 ) -> None:
-  """Low ground/foot sliding friction for slip-reset episodes (reset event).
+  """Low whole-scene sliding friction for slip-reset episodes (reset event).
 
   Envs reset from a slip takeover state (see ``data_category_probabilities["slip"]``), plus a
-  random ``other_probability`` fraction of the rest, get terrain and foot sliding
-  friction ~ U(friction_range) for the episode; all others get back the values the
-  model had when this term first ran (i.e. after startup randomization). MuJoCo uses
-  the max of the two geoms' friction, so lowering both only makes the feet slip;
-  other links keep their own friction, as in the ros2 slip scenario.
+  random ``other_probability`` fraction of the rest, get sliding friction ~ U(friction_range)
+  on every geom matching ``geom_name_pattern`` (default: all but the trip steps) for the
+  episode; all others get back the values the model had when this term first ran (i.e.
+  after startup randomization). MuJoCo uses the max of the two geoms' friction, so the
+  robot's own geoms must be lowered too: the ros2 slip scenario (run_sample_plan.sh
+  set_friction) rewrites ground and *all* robot collision geoms to the same value, so
+  hands/elbows/torso slide on the ice as well and cannot brace.
   """
   import re
 

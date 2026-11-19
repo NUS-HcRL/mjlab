@@ -101,6 +101,7 @@ def pm1_flat_falling_env_cfg(
   contact_peak_finetune: bool = False,
   contact_peak_elbow_end_term_force: float = 500.0,
   scenario_finetune: bool = False,
+  scenario_version: int = 1,
 ) -> ManagerBasedRlEnvCfg:
   """Create PM1 flat terrain fall (joint-state tracking) configuration.
 
@@ -119,6 +120,10 @@ def pm1_flat_falling_env_cfg(
     states by scenario (reset CSV file names ``*slip*`` / ``*trip*`` / ``*walkpush*``).
     Slip episodes get low ground/foot friction (ros2: 0.1, no push); trip episodes
     get the ros2 S4 step (0.15 m high) placed where it was in ros2.
+  scenario_version: 1 = ft4 (slip lowers ground + foot friction only; slip/trip/walk-push
+    shares 0.25/0.25/0.2). 2 = ft5: slip lowers the friction of the ground and of every
+    robot geom, as the ros2 slip scenario does (hands/torso slide too), and shares
+    0.3/0.3/0.15.
   """
   if contact_peak_finetune:
     use_data_reset = True
@@ -282,15 +287,24 @@ def pm1_flat_falling_env_cfg(
     cfg.events["reset_base"].params["data_probability"] = 0.5
     # Share of data resets drawn from each category; the rest are uniform over
     # the whole pool. All episodes: slip 12.5%, trip 12.5%, walk-push 10%.
-    cfg.events["reset_base"].params["data_category_probabilities"] = {
-      "slip": 0.25,
-      "trip": 0.25,
-      "walkpush": 0.2,
-    }
+    v2 = scenario_version >= 2
+    cfg.events["reset_base"].params["data_category_probabilities"] = (
+      {"slip": 0.3, "trip": 0.3, "walkpush": 0.15}
+      if v2
+      else {"slip": 0.25, "trip": 0.25, "walkpush": 0.2}
+    )
     cfg.events["slip_friction"] = EventTermCfg(
       func=mdp.randomize_slip_friction,
       mode="reset",
-      params={"friction_range": (0.05, 0.2), "other_probability": 0.05},
+      params={
+        "friction_range": (0.05, 0.2),
+        "other_probability": 0.05,
+        "geom_name_pattern": (
+          r"^(?!trip_step).*$"
+          if v2
+          else r"^(terrain.*|.*collision_(left|right)_foot(_toe)?)$"
+        ),
+      },
     )
     cfg.events["trip_step"] = EventTermCfg(
       func=mdp.place_trip_step,

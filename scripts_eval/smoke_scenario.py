@@ -4,7 +4,7 @@ from eval_substep_contact import Actor, VULN
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.tasks.registry import load_env_cfg
 dev = "cuda:0"
-cfg = load_env_cfg("Mjlab-Falling-Flat-PM1-AMP-Contact-Peak-Finetune-Scenario")
+cfg = load_env_cfg(sys.argv[2] if len(sys.argv) > 2 else "Mjlab-Falling-Flat-PM1-AMP-Contact-Peak-Finetune-Scenario")
 cfg.scene.num_envs = 4096
 env = ManagerBasedRlEnv(cfg=cfg, device=dev); env.common_step_counter = 10**9
 sd = torch.load(sys.argv[1], map_location=dev, weights_only=False)["model_state_dict"]
@@ -41,3 +41,6 @@ for c, nm in enumerate(["other", "trip", "slip"]):
     sel = cat0 == c
     print(f"{nm:5s} n={int(sel.sum()):4d}  first-step max vuln force p99={np.percentile(first_step_force[sel].cpu(), 99):7.0f}  "
           f"first-episode forbidden-contact termination {(ep_peak[sel] >= 400).any(1).float().mean():.3f}")
+gid, _ = env._fall_slip_friction_cache
+fr = env.sim.model.geom_friction[:, gid, 0]
+print(f"slip-friction geoms: {gid.numel()} / {m.ngeom}; slip env mean friction {fr[slip].mean():.3f}  non-slip env mean friction {fr[~slip].mean():.3f}")
