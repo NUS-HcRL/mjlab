@@ -294,7 +294,11 @@ def pm1_flat_falling_env_cfg(
     v2 = scenario_version >= 2
     v3 = scenario_version >= 3
     cfg.events["reset_base"].params["data_category_probabilities"] = (
-      {"slip": 0.3, "trip": 0.3, "walkpush": 0.25}
+      # v6 (ft10): ft8 failed mostly on backward trips (19/50) and walk-push (11/389),
+      # slip was clean (0/315).
+      {"slip": 0.15, "trip": 0.15, "trip_back": 0.2, "walkpush": 0.3}
+      if scenario_version >= 6
+      else {"slip": 0.3, "trip": 0.3, "walkpush": 0.25}
       if v3
       else {"slip": 0.3, "trip": 0.3, "walkpush": 0.15}
       if v2
@@ -314,7 +318,7 @@ def pm1_flat_falling_env_cfg(
         # v5 (ft8): weight 0.5 was ~20x below the (balance-scaled) AMP style reward
         # (~0.32/step) and ft7 kept splitting; 10 puts it on the same scale.
         weight=10.0 if scenario_version >= 5 else 0.5,
-        params={"max_foot_separation": 0.6, "max_hip_abduction": 0.4, "hip_weight": 1.0},
+        params={"max_foot_separation": 0.7 if scenario_version >= 6 else 0.6, "max_hip_abduction": 0.4, "hip_weight": 1.0},
       )
     cfg.events["slip_friction"] = EventTermCfg(
       func=mdp.randomize_slip_friction,

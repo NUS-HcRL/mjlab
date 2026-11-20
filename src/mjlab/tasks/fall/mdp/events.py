@@ -504,6 +504,8 @@ def _get_motion_reset_pool(
     "category": {
       "slip": _flag("slip"),
       "trip": trip_dir > 0,
+      # ros2 S4 trip walking backward (vx=-1): the hardest trip direction.
+      "trip_back": trip_dir == 2,
       "walkpush": _flag("walkpush"),
     },
     "root_state": torch.cat([motion["root_state"] for motion in datasets], dim=0),
