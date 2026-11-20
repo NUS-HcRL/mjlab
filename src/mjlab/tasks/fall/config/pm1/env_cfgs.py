@@ -311,7 +311,9 @@ def pm1_flat_falling_env_cfg(
       # ~1.08 rad, feet ~1.5 m apart) while AMP references stay below 0.34 rad.
       cfg.rewards["feet_spread"] = RewardTermCfg(
         func=mdp.feet_spread_penalty,
-        weight=0.5,
+        # v5 (ft8): weight 0.5 was ~20x below the (balance-scaled) AMP style reward
+        # (~0.32/step) and ft7 kept splitting; 10 puts it on the same scale.
+        weight=10.0 if scenario_version >= 5 else 0.5,
         params={"max_foot_separation": 0.6, "max_hip_abduction": 0.4, "hip_weight": 1.0},
       )
     cfg.events["slip_friction"] = EventTermCfg(

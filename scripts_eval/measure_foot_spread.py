@@ -19,6 +19,7 @@ def sep():
     return torch.norm(p[:, bl, :2] - p[:, br, :2], dim=-1)
 d0 = sep().clone(); dmax = d0.clone(); done = torch.zeros_like(d0, dtype=torch.bool)
 hrmax = torch.zeros_like(d0)
+T = 150; seps = torch.zeros(T, d0.numel(), device=dev); alive = torch.zeros(T, d0.numel(), dtype=torch.bool, device=dev)
 with torch.no_grad():
     for t in range(150):
         obs, _, term, trunc, _ = env.step(actor(obs["policy"]))
@@ -26,9 +27,15 @@ with torch.no_grad():
         abd = torch.maximum(q[:, 0], -q[:, 1])  # outward hip roll (L +, R -)
         dmax = torch.where(done, dmax, torch.maximum(dmax, d))
         hrmax = torch.where(done, hrmax, torch.maximum(hrmax, abd))
+        seps[t] = d; alive[t] = ~done
         done |= term | trunc
 pc = lambda x: np.percentile(x.cpu().numpy(), [50, 90, 99]).round(3).tolist()
 print("initial foot sep p50/90/99", pc(d0))
 print("max foot sep in episode p50/90/99", pc(dmax), "mean", round(dmax.mean().item(), 3))
 print("frac max sep > 0.5/0.6/0.7:", [round((dmax > x).float().mean().item(), 3) for x in (0.5, 0.6, 0.7)])
 print("max outward hip roll (rad) p50/90/99", pc(hrmax))
+al = alive.float(); over = ((seps > 0.6).float() * al).sum(0) / al.sum(0).clamp(min=1)
+print("frac of alive steps with sep>0.6: mean", round(over.mean().item(), 3))
+for t0 in (0, 10, 25, 50, 100, 149):
+    m = alive[t0]
+    print(f"t={t0*0.02:.1f}s sep p50 {seps[t0][m].median().item():.2f} (n={int(m.sum())})")
