@@ -325,7 +325,9 @@ def pm1_flat_falling_env_cfg(
       # landing, vs 0.10 m for the base policy). Penalise the whole-body envelope.
       cfg.rewards["body_envelope"] = RewardTermCfg(
         func=mdp.body_envelope_penalty,
-        weight=10.0,
+        # v8 (ft12): at 10 the xy envelope plateaued (ft11 lying area 1.17 m^2 vs base
+        # 0.81, long side 1.24 m) though legs-up mostly went away.
+        weight=30.0 if scenario_version >= 8 else 10.0,
         params={"max_xy_area": 0.9, "max_xy_side": 1.15, "max_foot_height": 0.3},
       )
     cfg.events["slip_friction"] = EventTermCfg(
