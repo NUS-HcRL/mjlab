@@ -383,6 +383,12 @@ def _load_motion_reset_csv(
     dtype=torch.float32,
     device=device,
   )
+  # ros2 push towards the robot's front (forward / forward_left / forward_right).
+  dataset["push_fwd"] = torch.tensor(
+    [str(row.get("direction") or "").startswith("forward") for row in rows],
+    dtype=torch.bool,
+    device=device,
+  )
   # Trip step direction from the ros2 scenario name (0 = none).
   dataset["trip_dir"] = torch.tensor(
     [_trip_dir_from_scenario(row.get("scenario", "")) for row in rows],
@@ -507,6 +513,9 @@ def _get_motion_reset_pool(
       # ros2 S4 trip walking backward (vx=-1): the hardest trip direction.
       "trip_back": trip_dir == 2,
       "walkpush": _flag("walkpush"),
+      # walk-push from the front: ros2 S2 failures are ~all forward_right/left.
+      "walkpush_fwd": _flag("walkpush")
+      & torch.cat([motion["push_fwd"] for motion in datasets], dim=0),
     },
     "root_state": torch.cat([motion["root_state"] for motion in datasets], dim=0),
     "joint_pos": torch.cat([motion["joint_pos"] for motion in datasets], dim=0),

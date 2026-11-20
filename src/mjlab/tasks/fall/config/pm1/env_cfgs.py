@@ -296,7 +296,10 @@ def pm1_flat_falling_env_cfg(
     cfg.events["reset_base"].params["data_category_probabilities"] = (
       # v6 (ft10): ft8 failed mostly on backward trips (19/50) and walk-push (11/389),
       # slip was clean (0/315).
-      {"slip": 0.15, "trip": 0.15, "trip_back": 0.2, "walkpush": 0.3}
+      # v9 (ft13): ft11 S2 failures 12/12 are forward_right/forward_left pushes.
+      {"slip": 0.15, "trip": 0.15, "trip_back": 0.15, "walkpush": 0.15, "walkpush_fwd": 0.2}
+      if scenario_version >= 9
+      else {"slip": 0.15, "trip": 0.15, "trip_back": 0.2, "walkpush": 0.3}
       if scenario_version >= 6
       else {"slip": 0.3, "trip": 0.3, "walkpush": 0.25}
       if v3
