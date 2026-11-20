@@ -77,6 +77,28 @@ def self_collision_cost(env: ManagerBasedRlEnv, sensor_name: str) -> torch.Tenso
   return sensor.data.found.squeeze(-1)
 
 
+def body_envelope_penalty(
+  env: ManagerBasedRlEnv,
+  max_xy_area: float = 0.9,
+  max_xy_side: float = 1.15,
+  foot_body_names: tuple[str, ...] = ("LINK_ANKLE_ROLL_L", "LINK_ANKLE_ROLL_R"),
+  max_foot_height: float = 0.3,
+  asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+  """Keep the fall compact: penalise the xy bounding box of all links (area above
+  ``max_xy_area`` m^2, longest side above ``max_xy_side`` m) and ankles higher than
+  ``max_foot_height`` m above the ground (legs-up). Thresholds ~ the base policy."""
+  asset = env.scene[asset_cfg.name]
+  pos = asset.data.body_link_pos_w
+  ext = pos[..., :2].amax(dim=1) - pos[..., :2].amin(dim=1)
+  cost = torch.clamp(ext[:, 0] * ext[:, 1] - max_xy_area, min=0.0)
+  cost = cost + torch.clamp(ext.amax(dim=-1) - max_xy_side, min=0.0)
+  foot_ids, _ = asset.find_bodies(foot_body_names, preserve_order=True)
+  foot_z = pos[:, foot_ids, 2] - env.scene.env_origins[:, 2:3]
+  cost = cost + torch.clamp(foot_z - max_foot_height, min=0.0).sum(dim=-1)
+  return -cost
+
+
 def feet_spread_penalty(
   env: ManagerBasedRlEnv,
   foot_body_names: tuple[str, str] = ("LINK_ANKLE_ROLL_L", "LINK_ANKLE_ROLL_R"),

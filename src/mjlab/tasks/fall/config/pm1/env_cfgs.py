@@ -318,7 +318,15 @@ def pm1_flat_falling_env_cfg(
         # v5 (ft8): weight 0.5 was ~20x below the (balance-scaled) AMP style reward
         # (~0.32/step) and ft7 kept splitting; 10 puts it on the same scale.
         weight=10.0 if scenario_version >= 5 else 0.5,
-        params={"max_foot_separation": 0.7 if scenario_version >= 6 else 0.6, "max_hip_abduction": 0.4, "hip_weight": 1.0},
+        params={"max_foot_separation": 0.7 if scenario_version == 6 else 0.6, "max_hip_abduction": 0.4, "hip_weight": 1.0},
+      )
+    if scenario_version >= 7:
+      # ft11: ft8/ft9 dodged feet_spread by raising the legs (ankles ~0.45 m up after
+      # landing, vs 0.10 m for the base policy). Penalise the whole-body envelope.
+      cfg.rewards["body_envelope"] = RewardTermCfg(
+        func=mdp.body_envelope_penalty,
+        weight=10.0,
+        params={"max_xy_area": 0.9, "max_xy_side": 1.15, "max_foot_height": 0.3},
       )
     cfg.events["slip_friction"] = EventTermCfg(
       func=mdp.randomize_slip_friction,
