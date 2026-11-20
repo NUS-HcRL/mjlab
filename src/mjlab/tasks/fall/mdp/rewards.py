@@ -77,6 +77,33 @@ def self_collision_cost(env: ManagerBasedRlEnv, sensor_name: str) -> torch.Tenso
   return sensor.data.found.squeeze(-1)
 
 
+def feet_spread_penalty(
+  env: ManagerBasedRlEnv,
+  foot_body_names: tuple[str, str] = ("LINK_ANKLE_ROLL_L", "LINK_ANKLE_ROLL_R"),
+  hip_roll_joint_names: tuple[str, str] = ("J01_HIP_ROLL_L", "J07_HIP_ROLL_R"),
+  max_foot_separation: float = 0.6,
+  max_hip_abduction: float = 0.4,
+  hip_weight: float = 1.0,
+  asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+  """Penalize legs splaying apart (large footprint that can hit surroundings).
+
+  Cost = relu(horizontal foot distance - max_foot_separation)
+       + hip_weight * sum(relu(outward hip roll - max_hip_abduction)).
+  Outward hip roll is +q for the left leg and -q for the right leg.
+  """
+  asset: Entity = env.scene[asset_cfg.name]
+  body_ids, _ = asset.find_bodies(foot_body_names, preserve_order=True)
+  joint_ids, _ = asset.find_joints(hip_roll_joint_names, preserve_order=True)
+  pos = asset.data.body_link_pos_w
+  sep = torch.norm(pos[:, body_ids[0], :2] - pos[:, body_ids[1], :2], dim=-1)
+  cost = torch.clamp(sep - max_foot_separation, min=0.0)
+  q = asset.data.joint_pos[:, joint_ids]
+  abduction = torch.stack((q[:, 0], -q[:, 1]), dim=-1)
+  cost = cost + hip_weight * torch.clamp(abduction - max_hip_abduction, min=0.0).sum(-1)
+  return -cost
+
+
 def control_descent_speed(
   env: ManagerBasedRlEnv,
   torso_body_name: str = "LINK_TORSO_YAW",

@@ -306,6 +306,14 @@ def pm1_flat_falling_env_cfg(
         str(p) for p in sorted(v3_dir.glob("*.csv"))
       )
       cfg.events["push_force_pulse"].params["data_residual_force_magnitude"] = 200.0
+    if scenario_version >= 4:
+      # ft7: keep the legs together; earlier policies did near-splits (hip roll
+      # ~1.08 rad, feet ~1.5 m apart) while AMP references stay below 0.34 rad.
+      cfg.rewards["feet_spread"] = RewardTermCfg(
+        func=mdp.feet_spread_penalty,
+        weight=0.5,
+        params={"max_foot_separation": 0.6, "max_hip_abduction": 0.4, "hip_weight": 1.0},
+      )
     cfg.events["slip_friction"] = EventTermCfg(
       func=mdp.randomize_slip_friction,
       mode="reset",
