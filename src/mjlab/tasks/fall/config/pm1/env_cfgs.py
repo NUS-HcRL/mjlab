@@ -299,7 +299,11 @@ def pm1_flat_falling_env_cfg(
       # v9 (ft13): ft11 S2 failures 12/12 are forward_right/forward_left pushes.
       # v10 (ft14): ft12 ros2 trip vx-1 regressed to 10/50 (torso back flops) while
       # mjlab showed 9.5%; more trip takeover states (v4 dir) and trip_back 0.25.
-      {"slip": 0.15, "trip": 0.15, "trip_back": 0.25, "walkpush": 0.1, "walkpush_fwd": 0.2}
+      # v11 (ft15): ft13 (walkpush_fwd 0.2) regressed on standing forward_right pushes
+      # (9/~28 ros2 S1 runs >=400N, ft12 had 0); halve it.
+      {"slip": 0.15, "trip": 0.15, "trip_back": 0.25, "walkpush": 0.15, "walkpush_fwd": 0.1}
+      if scenario_version >= 11
+      else {"slip": 0.15, "trip": 0.15, "trip_back": 0.25, "walkpush": 0.1, "walkpush_fwd": 0.2}
       if scenario_version >= 10
       else {"slip": 0.15, "trip": 0.15, "trip_back": 0.15, "walkpush": 0.15, "walkpush_fwd": 0.2}
       if scenario_version >= 9
