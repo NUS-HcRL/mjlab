@@ -297,7 +297,11 @@ def pm1_flat_falling_env_cfg(
       # v6 (ft10): ft8 failed mostly on backward trips (19/50) and walk-push (11/389),
       # slip was clean (0/315).
       # v9 (ft13): ft11 S2 failures 12/12 are forward_right/forward_left pushes.
-      {"slip": 0.15, "trip": 0.15, "trip_back": 0.15, "walkpush": 0.15, "walkpush_fwd": 0.2}
+      # v10 (ft14): ft12 ros2 trip vx-1 regressed to 10/50 (torso back flops) while
+      # mjlab showed 9.5%; more trip takeover states (v4 dir) and trip_back 0.25.
+      {"slip": 0.15, "trip": 0.15, "trip_back": 0.25, "walkpush": 0.1, "walkpush_fwd": 0.2}
+      if scenario_version >= 10
+      else {"slip": 0.15, "trip": 0.15, "trip_back": 0.15, "walkpush": 0.15, "walkpush_fwd": 0.2}
       if scenario_version >= 9
       else {"slip": 0.15, "trip": 0.15, "trip_back": 0.2, "walkpush": 0.3}
       if scenario_version >= 6
@@ -308,7 +312,10 @@ def pm1_flat_falling_env_cfg(
       else {"slip": 0.25, "trip": 0.25, "walkpush": 0.2}
     )
     if v3:
-      v3_dir = Path(__file__).resolve().parents[6] / "data" / "fall_with_obs_history_v3"
+      # v4 = v3 + trip takeover states from the ft5/ft8/ft11/ft12 ros2 rounds (800 rows).
+      v3_dir = Path(__file__).resolve().parents[6] / "data" / (
+        "fall_with_obs_history_v4" if scenario_version >= 10 else "fall_with_obs_history_v3"
+      )
       cfg.events["reset_base"].params["motion_files"] = tuple(
         str(p) for p in sorted(v3_dir.glob("*.csv"))
       )
