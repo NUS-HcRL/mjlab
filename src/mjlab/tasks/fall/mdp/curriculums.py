@@ -370,3 +370,58 @@ def q25_effort_limit_curriculum(
     "q25_effort_limit": torch.tensor(effort, dtype=torch.float32),
     "q25_effort_ratio": torch.tensor(ratio, dtype=torch.float32),
   }
+
+
+def reward_weight_curriculum(
+  env: ManagerBasedRlEnv,
+  env_ids: torch.Tensor,
+  term_name: str,
+  weight_stages: list[WeightStage],
+) -> dict[str, torch.Tensor]:
+  """Set one reward term's weight by training step (stage ``scale`` = weight)."""
+  del env_ids
+  active = weight_stages[0]
+  for stage in weight_stages:
+    if env.common_step_counter >= stage["step"]:
+      active = stage
+  weight = float(active["scale"])
+  env.reward_manager.get_term_cfg(term_name).weight = weight
+  return {f"{term_name}_weight": torch.tensor(weight, dtype=torch.float32)}
+
+
+class ForbiddenContactThresholdStage(TypedDict):
+  step: int
+  termination: dict[str, float]
+  reward: dict[str, float]
+
+
+def forbidden_contact_threshold_curriculum(
+  env: ManagerBasedRlEnv,
+  env_ids: torch.Tensor,
+  stages: list[ForbiddenContactThresholdStage],
+  termination_term_name: str = "forbidden_body_contact_force",
+  reward_term_name: str = "forbidden_contact_force_penalty",
+) -> dict[str, torch.Tensor]:
+  """Tighten forbidden-body force thresholds (termination + dense penalty) by step.
+
+  Training from scratch with the final thresholds (e.g. elbow_end 200 N) from step 0
+  terminates nearly every early episode; start from the base thresholds instead.
+  Only bodies listed in a stage are changed.
+  """
+  del env_ids
+  active = stages[0]
+  for stage in stages:
+    if env.common_step_counter >= stage["step"]:
+      active = stage
+  tm = env.termination_manager
+  term_cfg = tm._term_cfgs[tm._term_names.index(termination_term_name)]
+  term_cfg.params["body_force_thresholds"].update(active["termination"])
+  rew_func = env.reward_manager.get_term_cfg(reward_term_name).func
+  thresholds = cast(Any, rew_func).body_force_thresholds
+  if any(thresholds.get(k) != v for k, v in active["reward"].items()):
+    thresholds.update(active["reward"])
+    cast(Any, rew_func)._thresholds = None  # rebuilt on next call
+  return {
+    f"term_{k}": torch.tensor(v, dtype=torch.float32)
+    for k, v in term_cfg.params["body_force_thresholds"].items()
+  }

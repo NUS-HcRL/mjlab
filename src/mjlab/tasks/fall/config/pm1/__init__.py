@@ -7,6 +7,7 @@ from .rl_cfg import (
   pm1_falling_amp_contact_peak_finetune_runner_cfg,
   pm1_falling_amp_protective_finetune_runner_cfg,
   pm1_falling_amp_runner_cfg,
+  pm1_falling_amp_scratch_runner_cfg,
   pm1_falling_ppo_runner_cfg,
 )
 
@@ -291,5 +292,14 @@ register_mjlab_task(
     scenario_version=11,
   ),
   rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
+  runner_cls=MjlabAmpOnPolicyRunner,
+)
+
+# From-scratch AMP training (not a finetune); see ``scratch_version`` in env_cfgs.
+register_mjlab_task(
+  task_id="Mjlab-Falling-Flat-PM1-AMP-Scratch-1",
+  env_cfg=pm1_flat_falling_env_cfg(scratch_version=1),
+  play_env_cfg=pm1_flat_falling_env_cfg(play=True, scratch_version=1),
+  rl_cfg=pm1_falling_amp_scratch_runner_cfg(),
   runner_cls=MjlabAmpOnPolicyRunner,
 )

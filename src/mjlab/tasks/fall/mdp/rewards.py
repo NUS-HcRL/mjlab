@@ -126,6 +126,54 @@ def feet_spread_penalty(
   return -cost
 
 
+def limb_spread_penalty(
+  env: ManagerBasedRlEnv,
+  foot_body_names: tuple[str, str] = ("LINK_ANKLE_ROLL_L", "LINK_ANKLE_ROLL_R"),
+  hip_roll_joint_names: tuple[str, str] = ("J01_HIP_ROLL_L", "J07_HIP_ROLL_R"),
+  hand_body_names: tuple[str, str] = ("LINK_ELBOW_END_L", "LINK_ELBOW_END_R"),
+  torso_body_name: str = "LINK_TORSO_YAW",
+  max_foot_separation: float = 0.8,
+  max_hip_abduction: float = 0.4,
+  max_foot_height: float = 0.4,
+  max_hand_lateral: float = 0.5,
+  asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+  """Penalize limbs flung away from the body; orientation independent.
+
+  Guards against splits (foot xy separation, hip-roll abduction), legs up (ankle
+  height above the ground) and arms flung out (elbow_end lateral offset from the
+  torso, in the torso frame). Defaults sit just above the AMP reference maxima
+  (scripts_eval/reference_limb_stats.py: sep 0.80, ankle 0.35, hand lateral 0.46 m)
+  so the term never fights the style reward. Unlike ``body_envelope_penalty`` it
+  does not depend on the lying direction and does not ask for a curled-up pose.
+  """
+  asset: Entity = env.scene[asset_cfg.name]
+  foot_ids, _ = asset.find_bodies(foot_body_names, preserve_order=True)
+  hand_ids, _ = asset.find_bodies(hand_body_names, preserve_order=True)
+  torso_ids, _ = asset.find_bodies((torso_body_name,), preserve_order=True)
+  joint_ids, _ = asset.find_joints(hip_roll_joint_names, preserve_order=True)
+  pos = asset.data.body_link_pos_w
+  # splits
+  sep = torch.norm(pos[:, foot_ids[0], :2] - pos[:, foot_ids[1], :2], dim=-1)
+  cost = torch.clamp(sep - max_foot_separation, min=0.0)
+  q = asset.data.joint_pos[:, joint_ids]
+  abduction = torch.stack((q[:, 0], -q[:, 1]), dim=-1)
+  cost = cost + torch.clamp(abduction - max_hip_abduction, min=0.0).sum(-1)
+  # legs up
+  foot_z = pos[:, foot_ids, 2] - env.scene.env_origins[:, 2:3]
+  cost = cost + torch.clamp(foot_z - max_foot_height, min=0.0).sum(-1)
+  # arms out
+  torso_pos = pos[:, torso_ids[0]].unsqueeze(1).expand(-1, len(hand_ids), -1)
+  torso_quat = asset.data.body_link_quat_w[:, torso_ids[0]].unsqueeze(1).expand(
+    -1, len(hand_ids), -1
+  )
+  hand_b = quat_apply_inverse(
+    torso_quat.reshape(-1, 4), (pos[:, hand_ids] - torso_pos).reshape(-1, 3)
+  ).reshape(env.num_envs, len(hand_ids), 3)
+  cost = cost + torch.clamp(hand_b[..., 1].abs() - max_hand_lateral, min=0.0).sum(-1)
+  return -cost
+
+
 def control_descent_speed(
   env: ManagerBasedRlEnv,
   torso_body_name: str = "LINK_TORSO_YAW",

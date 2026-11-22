@@ -102,6 +102,7 @@ def pm1_flat_falling_env_cfg(
   contact_peak_elbow_end_term_force: float = 500.0,
   scenario_finetune: bool = False,
   scenario_version: int = 1,
+  scratch_version: int = 0,
 ) -> ManagerBasedRlEnvCfg:
   """Create PM1 flat terrain fall (joint-state tracking) configuration.
 
@@ -128,7 +129,18 @@ def pm1_flat_falling_env_cfg(
     ``data/fall_with_obs_history_v3``: walk-push rows carry ``direction`` and
     ``push_residual_s``; 200 N on LINK_TORSO_YAW for that long, as in ros2 where the
     0.4 s push is usually still acting at the AMP takeover); shares 0.3/0.3/0.25.
+  scratch_version: >0 = train from scratch (not a finetune) with everything the
+    ft1..ft15 finetunes established, but with the discriminator training throughout:
+    substep-peak contact force, ros2 takeover resets by scenario (v4 data, Scenario-11
+    mix), slip friction / trip steps, force thresholds tightened by curriculum, and an
+    orientation-independent ``limb_spread`` posture guard (no xy envelope box) with
+    thresholds just above the AMP reference maxima.
   """
+  if scratch_version > 0 and (contact_peak_finetune or scenario_finetune or protective_finetune):
+    raise ValueError("scratch_version is a standalone config, not a finetune option")
+  if scratch_version > 0:
+    use_data_reset = True
+    use_data_reset_obs_history = True
   if contact_peak_finetune:
     use_data_reset = True
     use_data_reset_obs_history = True
@@ -172,7 +184,7 @@ def pm1_flat_falling_env_cfg(
     track_air_time=True,
   )
 
-  if contact_peak_finetune:
+  if contact_peak_finetune or scratch_version > 0:
     body_contact_force_cfg.peak_force_substeps = cfg.decimation
 
   cfg.scene.sensors = (
@@ -364,6 +376,8 @@ def pm1_flat_falling_env_cfg(
       params={"field": "geom_pos"},
     )
     cfg.scene.spec_fn = mdp.add_trip_steps_to_spec
+  if scratch_version > 0:
+    _apply_scratch_cfg(cfg, scratch_version, contact_reward_force_scales)
   # cfg.events["reset_base"].params["motion_files"] = ("data/fall_with_obs_history/policy_switch_walking_combined.csv",)
   cfg.events["reset_base"].params["data_root_body_name"] = "LINK_BASE"
   # AMP: expert ``.npz`` only (do not mix with reset CSV pool above).
@@ -419,3 +433,102 @@ def pm1_flat_falling_env_cfg(
     cfg.events["reset_base"].params["data_probability"] = 0.0
 
   return cfg
+
+
+# Env steps per PPO iteration of the AMP runner (num_steps_per_env).
+_ITER = 30
+
+
+def _apply_scratch_cfg(
+  cfg: ManagerBasedRlEnvCfg,
+  scratch_version: int,
+  contact_reward_force_scales: dict[str, float],
+) -> None:
+  """From-scratch AMP training config (see ``pm1_flat_falling_env_cfg``)."""
+  del scratch_version
+  repo_root = Path(__file__).resolve().parents[6]
+  reset = cfg.events["reset_base"].params
+  reset["motion_files"] = tuple(
+    str(p) for p in sorted((repo_root / "data" / "fall_with_obs_history_v4").glob("*.csv"))
+  )
+  reset["data_probability"] = 0.5
+  reset["data_category_probabilities"] = {
+    "slip": 0.15, "trip": 0.15, "trip_back": 0.25, "walkpush": 0.15, "walkpush_fwd": 0.1,
+  }
+  cfg.events["push_force_pulse"].params["data_residual_force_magnitude"] = 200.0
+  cfg.events["slip_friction"] = EventTermCfg(
+    func=mdp.randomize_slip_friction,
+    mode="reset",
+    params={
+      "friction_range": (0.05, 0.2),
+      "other_probability": 0.05,
+      "geom_name_pattern": r"^(?!trip_step).*$",
+    },
+  )
+  cfg.events["trip_step"] = EventTermCfg(
+    func=mdp.place_trip_step,
+    mode="reset",
+    domain_randomization=True,
+    params={"field": "geom_pos"},
+  )
+  cfg.scene.spec_fn = mdp.add_trip_steps_to_spec
+
+  # Posture guard: no splits / legs up / arms out. Thresholds from the AMP references
+  # (scripts_eval/reference_limb_stats.py). Weight ramps up so early exploration is
+  # not dominated by it; at 10 it is on the scale of the balanced style reward.
+  cfg.rewards["limb_spread"] = RewardTermCfg(
+    func=mdp.limb_spread_penalty,
+    weight=2.0,
+    params={
+      "max_foot_separation": 0.8,
+      "max_hip_abduction": 0.4,
+      "max_foot_height": 0.4,
+      "max_hand_lateral": 0.5,
+    },
+  )
+  # Dense force shaping uses the final (tight) reference scales from the start.
+  reduce_force_reward = cfg.rewards.get("reduce_contact_force")
+  if reduce_force_reward is not None:
+    reduce_force_reward.func.body_force_scales = {
+      **contact_reward_force_scales,
+      "LINK_TORSO_YAW": 300.0,
+    }
+  assert cfg.curriculum is not None
+  cfg.curriculum["limb_spread_weight"] = CurriculumTermCfg(
+    func=mdp.reward_weight_curriculum,
+    params={
+      "term_name": "limb_spread",
+      "weight_stages": [
+        {"step": 0, "scale": 2.0},
+        {"step": 5_000 * _ITER, "scale": 5.0},
+        {"step": 10_000 * _ITER, "scale": 10.0},
+      ],
+    },
+  )
+  # Forbidden-body thresholds: base values first, final ones (ft12 chain: head 400,
+  # torso 600, elbow_end 200 N; penalty torso 300 N) from 20k iterations on.
+  cfg.curriculum["forbidden_contact_thresholds"] = CurriculumTermCfg(
+    func=mdp.forbidden_contact_threshold_curriculum,
+    params={
+      "stages": [
+        {
+          "step": 0,
+          "termination": {"LINK_HEAD_YAW": 600.0, "LINK_TORSO_YAW": 800.0,
+                          "LINK_ELBOW_END_L": 700.0, "LINK_ELBOW_END_R": 700.0},
+          "reward": {"LINK_TORSO_YAW": 500.0},
+        },
+        {
+          "step": 10_000 * _ITER,
+          "termination": {"LINK_HEAD_YAW": 500.0, "LINK_TORSO_YAW": 700.0,
+                          "LINK_ELBOW_END_L": 400.0, "LINK_ELBOW_END_R": 400.0},
+          "reward": {"LINK_TORSO_YAW": 400.0},
+        },
+        {
+          "step": 20_000 * _ITER,
+          "termination": {"LINK_HEAD_YAW": 400.0, "LINK_TORSO_YAW": 600.0,
+                          "LINK_ELBOW_END_L": 200.0, "LINK_ELBOW_END_R": 200.0},
+          "reward": {"LINK_TORSO_YAW": 300.0},
+        },
+      ],
+    },
+  )

@@ -116,3 +116,10 @@ def pm1_falling_amp_contact_peak_finetune_runner_cfg() -> RslRlOnPolicyRunnerCfg
   cfg.save_interval = 1000
   cfg.max_iterations = 5_000
   return cfg
+
+
+def pm1_falling_amp_scratch_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+  """AMP runner config for from-scratch training (discriminator trains throughout)."""
+  cfg = pm1_falling_amp_runner_cfg()
+  cfg.experiment_name = "pm1_falling_amp_scratch"
+  return cfg
