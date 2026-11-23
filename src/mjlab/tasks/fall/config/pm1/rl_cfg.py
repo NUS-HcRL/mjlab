@@ -152,3 +152,17 @@ def pm1_falling_amp_constrained_runner_cfg() -> RslRlOnPolicyRunnerCfg:
   cfg.experiment_name = "pm1_falling_amp_constrained"
   cfg.max_iterations = 12_000
   return cfg
+
+
+def pm1_falling_amp_constrained_frozen_disc_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+  """Constrained AMP with the discriminator frozen, as in the ft1..ft15 finetunes.
+
+  Same regime as the hand-tuned ft chain (frozen disc, lr 2e-5, KL stop), only the
+  constraint weights are replaced by Lagrangian multipliers -> clean comparison.
+  The disc-training variants (sc1/stab1/con1) failed ros2 S1 backward/forward_left.
+  """
+  cfg = pm1_falling_amp_constrained_runner_cfg()
+  assert isinstance(cfg.algorithm, RslRlAmpAlgorithmCfg)
+  cfg.algorithm.freeze_discriminator = True
+  cfg.algorithm.actor_freeze_iterations = 300
+  return cfg
