@@ -371,6 +371,15 @@ class MjlabAmpOnPolicyRunner:
             torch.full_like(rewards, self._invalid_physics_terminal_reward),
             rewards,
           )
+          # Constrained AMP: Lagrangian constraint penalty (LagrangianConstraintCost),
+          # applied after the task/style mixing so ema_balance cannot rescale it.
+          lag_pen = getattr(unwrapped_env, "_lagrangian_penalty", None)
+          if lag_pen is not None:
+            rewards = torch.where(
+              invalid_physics_mask,
+              rewards,
+              rewards - torch.nan_to_num(lag_pen.to(self.device), nan=0.0),
+            )
           mean_effective_task_reward_log += effective_task_rewards.mean().item()
           mean_effective_style_reward_log += effective_style_rewards.mean().item()
           mean_effective_mixed_reward_log += rewards.mean().item()

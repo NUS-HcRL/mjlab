@@ -1171,3 +1171,120 @@ def motor_back_emf_penalty(
   # 对每个 env 取所有电机 excess 之和（或 max），这里用 sum
   total_excess = excess.sum(dim=-1)  # (num_envs,)
   return -scale * (total_excess**2)
+
+
+class LagrangianConstraintCost:
+  """Constraint costs with online dual ascent (PPO-Lagrangian style), for AMP.
+
+  Constraints (all measured on substep-peak contact forces when the sensor has
+  ``peak_force_substeps``):
+    - one per contact group (e.g. head / torso / hands): episode violation = any step
+      with force >= ``limit``; shaped per-step cost
+      c = log1p(relu(F - start_ratio * limit) / ((1 - start_ratio) * limit)),
+      i.e. 0 well below the limit, 0.69 at the limit;
+    - ``limb``: the ``limb_spread_penalty`` hinge (splits / legs up / arms out);
+      episode measure = mean per-step hinge.
+  Each constraint g has a multiplier lambda_g >= 0 updated from completed episodes:
+    rate_g <- EMA(episode measure);  lambda_g <- clip(lambda_g + lr * (rate_g - budget_g), 0, max)
+  The penalty sum_g lambda_g * c_g * step_dt is stored on ``env._lagrangian_penalty`` and
+  subtracted by the AMP runner AFTER the task/style reward mixing, so the style-balance
+  EMA does not rescale it away. The term itself returns zeros (use weight 1).
+  """
+
+  def __init__(
+    self,
+    sensor_name: str,
+    contact_groups: dict[str, tuple[str, ...]],
+    contact_limits: dict[str, float],
+    budgets: dict[str, float],
+    limb_params: dict | None = None,
+    start_ratio: float = 0.5,
+    init_lambda: float = 1.0,
+    lambda_lr: float = 0.5,
+    lambda_max: float = 100.0,
+    rate_ema: float = 0.99,
+    update_every: int = 30,
+  ) -> None:
+    self.sensor_name = sensor_name
+    self.contact_groups = contact_groups
+    self.contact_limits = contact_limits
+    self.budgets = budgets
+    self.limb_params = limb_params
+    self.start_ratio = start_ratio
+    self.lambda_lr = lambda_lr
+    self.lambda_max = lambda_max
+    self.rate_ema = rate_ema
+    self.update_every = update_every
+    self.names = list(contact_groups) + (["limb"] if limb_params is not None else [])
+    self.lambdas = {n: float(init_lambda) for n in self.names}
+    self.rates = {n: 0.0 for n in self.names}
+    self._group_idx: dict[str, list[int]] | None = None
+    self._viol: torch.Tensor | None = None  # (N, G) episode violation / cost sum
+    self._steps: torch.Tensor | None = None
+    self._calls = 0
+
+  def _init(self, env: ManagerBasedRlEnv) -> None:
+    sensor: ContactSensor = env.scene[self.sensor_name]
+    names = _get_sensor_body_names(sensor)
+    self._group_idx = {g: [names.index(b) for b in bodies] for g, bodies in self.contact_groups.items()}
+    self._viol = torch.zeros(env.num_envs, len(self.names), device=env.device)
+    self._steps = torch.zeros(env.num_envs, device=env.device)
+
+  def __call__(self, env: ManagerBasedRlEnv) -> torch.Tensor:
+    if self._group_idx is None or self._viol is None or self._viol.shape[0] != env.num_envs:
+      self._init(env)
+    assert self._group_idx is not None and self._viol is not None and self._steps is not None
+    sensor: ContactSensor = env.scene[self.sensor_name]
+    assert sensor.data.force is not None
+    fnorm = torch.linalg.vector_norm(sensor.data.force, dim=-1)
+    if sensor.data.found is not None:
+      fnorm = torch.where(sensor.data.found > 0, fnorm, torch.zeros_like(fnorm))
+    costs = []
+    for k, g in enumerate(self.contact_groups):
+      f = fnorm[:, self._group_idx[g]].amax(dim=-1)
+      lim = self.contact_limits[g]
+      c = torch.log1p(
+        torch.clamp(f - self.start_ratio * lim, min=0.0) / ((1.0 - self.start_ratio) * lim)
+      )
+      costs.append(c)
+      self._viol[:, k] = torch.maximum(self._viol[:, k], (f >= lim).float())
+    if self.limb_params is not None:
+      c = -limb_spread_penalty(env, **self.limb_params)
+      costs.append(c)
+      self._viol[:, -1] += c
+    self._steps += 1.0
+    cost = torch.stack(costs, dim=-1)
+    lam = torch.tensor([self.lambdas[n] for n in self.names], device=env.device)
+    env._lagrangian_penalty = (cost * lam).sum(dim=-1) * env.step_dt  # type: ignore[attr-defined]
+    self._calls += 1
+    if self._calls % self.update_every == 0:
+      for n in self.names:
+        self.lambdas[n] = min(
+          self.lambda_max,
+          max(0.0, self.lambdas[n] + self.lambda_lr * (self.rates[n] - self.budgets[n])),
+        )
+    return torch.zeros(env.num_envs, device=env.device)
+
+  def reset(self, env_ids: torch.Tensor | slice | None = None) -> dict[str, torch.Tensor]:
+    if self._viol is None or self._steps is None:
+      return {}
+    if env_ids is None:
+      env_ids = slice(None)
+    steps = self._steps[env_ids]
+    done = steps > 0
+    if bool(done.any()):
+      v = self._viol[env_ids][done]
+      if self.limb_params is not None:
+        v = v.clone()
+        v[:, -1] = v[:, -1] / steps[done]  # mean per-step hinge
+      batch = v.mean(dim=0)
+      w = 1.0 - self.rate_ema ** int(done.sum())  # EMA weight grows with batch size
+      for k, n in enumerate(self.names):
+        self.rates[n] = (1.0 - w) * self.rates[n] + w * float(batch[k])
+    self._viol[env_ids] = 0.0
+    self._steps[env_ids] = 0.0
+    out = {}
+    for n in self.names:
+      out[f"Lagrangian/lambda_{n}"] = torch.tensor(self.lambdas[n])
+      out[f"Lagrangian/rate_{n}"] = torch.tensor(self.rates[n])
+    return out

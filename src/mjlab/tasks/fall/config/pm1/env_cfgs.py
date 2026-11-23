@@ -104,6 +104,7 @@ def pm1_flat_falling_env_cfg(
   scenario_version: int = 1,
   scratch_version: int = 0,
   scratch_final_stage: bool = False,
+  constrained_version: int = 0,
 ) -> ManagerBasedRlEnvCfg:
   """Create PM1 flat terrain fall (joint-state tracking) configuration.
 
@@ -138,6 +139,11 @@ def pm1_flat_falling_env_cfg(
     thresholds just above the AMP reference maxima.
   scratch_final_stage: with scratch_version, pin every curriculum to its last stage
     from step 0 (resuming resets ``common_step_counter``), for continuing a scratch run.
+  constrained_version: >0 (needs scratch_version + scratch_final_stage) = constrained
+    AMP: the hand-tuned forbidden-force penalty / termination penalty / limb_spread
+    weight are replaced by ``LagrangianConstraintCost`` (per-constraint multipliers
+    updated online from episode violation rates); termination thresholds stay at the
+    final scratch values (as in ft12).
   """
   if scratch_version > 0 and (contact_peak_finetune or scenario_finetune or protective_finetune):
     raise ValueError("scratch_version is a standalone config, not a finetune option")
@@ -383,6 +389,10 @@ def pm1_flat_falling_env_cfg(
     _apply_scratch_cfg(cfg, scratch_version, contact_reward_force_scales)
     if scratch_final_stage:
       _pin_curricula_to_last_stage(cfg)
+    if constrained_version > 0:
+      if not scratch_final_stage:
+        raise ValueError("constrained_version requires scratch_final_stage=True")
+      _apply_constrained_cfg(cfg, constrained_version)
   # cfg.events["reset_base"].params["motion_files"] = ("data/fall_with_obs_history/policy_switch_walking_combined.csv",)
   cfg.events["reset_base"].params["data_root_body_name"] = "LINK_BASE"
   # AMP: expert ``.npz`` only (do not mix with reset CSV pool above).
@@ -548,3 +558,41 @@ def _pin_curricula_to_last_stage(cfg: ManagerBasedRlEnvCfg) -> None:
       stages = term.params.get(key)
       if stages:
         term.params[key] = [_last_stage_at_start(stages[-1])]
+
+
+def _apply_constrained_cfg(cfg: ManagerBasedRlEnvCfg, constrained_version: int) -> None:
+  """Constrained AMP (see ``pm1_flat_falling_env_cfg``)."""
+  del constrained_version
+  assert cfg.curriculum is not None
+  # Final thresholds, set directly (the threshold curriculum edits the penalty term).
+  final = cfg.curriculum["forbidden_contact_thresholds"].params["stages"][-1]
+  cfg.terminations["forbidden_body_contact_force"].params["body_force_thresholds"].update(
+    final["termination"]
+  )
+  for name in ("forbidden_contact_thresholds", "limb_spread_weight"):
+    cfg.curriculum.pop(name, None)
+  limb_params = dict(cfg.rewards["limb_spread"].params)
+  for name in ("forbidden_contact_force_penalty", "forbidden_contact_termination", "limb_spread"):
+    cfg.rewards.pop(name, None)
+  cfg.rewards["lagrangian"] = RewardTermCfg(
+    func=mdp.LagrangianConstraintCost(
+      sensor_name="body_contact_force",
+      contact_groups={
+        "head": ("LINK_HEAD_YAW",),
+        "torso": ("LINK_TORSO_YAW",),
+        "hand": ("LINK_ELBOW_END_L", "LINK_ELBOW_END_R"),
+      },
+      # Margins below the 400 N acceptance line (hands as tight as ft12's 200 N).
+      contact_limits={"head": 300.0, "torso": 300.0, "hand": 200.0},
+      # Episode violation-rate budgets; limb = mean per-step hinge budget.
+      budgets={"head": 0.01, "torso": 0.01, "hand": 0.02, "limb": 0.005},
+      limb_params=limb_params,
+      start_ratio=0.5,
+      init_lambda=1.0,
+      lambda_lr=0.5,
+      lambda_max=100.0,
+      rate_ema=0.99,
+      update_every=30,
+    ),
+    weight=1.0,
+  )

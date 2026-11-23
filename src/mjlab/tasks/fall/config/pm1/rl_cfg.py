@@ -144,3 +144,11 @@ def pm1_falling_amp_scratch_stabilize_runner_cfg() -> RslRlOnPolicyRunnerCfg:
   cfg.max_iterations = 8_000
   cfg.load_optimizer = False
   return cfg
+
+
+def pm1_falling_amp_constrained_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+  """Constrained AMP finetune: same stable PPO settings as stabilize, own experiment."""
+  cfg = pm1_falling_amp_scratch_stabilize_runner_cfg()
+  cfg.experiment_name = "pm1_falling_amp_constrained"
+  cfg.max_iterations = 12_000
+  return cfg
