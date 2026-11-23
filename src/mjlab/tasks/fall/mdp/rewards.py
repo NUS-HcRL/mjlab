@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any, cast
 
 import torch
@@ -1253,7 +1254,9 @@ class LagrangianConstraintCost:
       costs.append(c)
       self._viol[:, -1] += c
     self._steps += 1.0
-    cost = torch.stack(costs, dim=-1)
+    # Non-finite physics (later terminated as invalid) must not poison the EMA rates.
+    cost = torch.nan_to_num(torch.stack(costs, dim=-1), nan=0.0, posinf=0.0, neginf=0.0)
+    self._viol.nan_to_num_(nan=0.0, posinf=0.0, neginf=0.0)
     lam = torch.tensor([self.lambdas[n] for n in self.names], device=env.device)
     env._lagrangian_penalty = (cost * lam).sum(dim=-1) * env.step_dt  # type: ignore[attr-defined]
     self._calls += 1
@@ -1280,7 +1283,11 @@ class LagrangianConstraintCost:
       batch = v.mean(dim=0)
       w = 1.0 - self.rate_ema ** int(done.sum())  # EMA weight grows with batch size
       for k, n in enumerate(self.names):
-        self.rates[n] = (1.0 - w) * self.rates[n] + w * float(batch[k])
+        b = float(batch[k])
+        if not math.isfinite(self.rates[n]):
+          self.rates[n] = 0.0
+        if math.isfinite(b):
+          self.rates[n] = (1.0 - w) * self.rates[n] + w * b
     self._viol[env_ids] = 0.0
     self._steps[env_ids] = 0.0
     out = {}
