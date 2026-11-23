@@ -123,3 +123,24 @@ def pm1_falling_amp_scratch_runner_cfg() -> RslRlOnPolicyRunnerCfg:
   cfg = pm1_falling_amp_runner_cfg()
   cfg.experiment_name = "pm1_falling_amp_scratch"
   return cfg
+
+
+def pm1_falling_amp_scratch_stabilize_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+  """Continue a scratch run with small, KL-limited policy steps so checkpoints are stable.
+
+  sc1 (lr 1e-4 fixed, no KL stop) only looked good while it kept updating: frozen
+  snapshots were 3-6x worse than the training log. Discriminator keeps training.
+  """
+  cfg = pm1_falling_amp_scratch_runner_cfg()
+  assert isinstance(cfg.algorithm, RslRlAmpAlgorithmCfg)
+  cfg.algorithm.learning_rate = 2.0e-5
+  cfg.algorithm.clip_param = 0.1
+  cfg.algorithm.desired_kl = 0.006
+  cfg.algorithm.kl_early_stop = True
+  cfg.algorithm.kl_early_stop_multiplier = 2.0
+  cfg.algorithm.freeze_discriminator = False
+  cfg.experiment_name = "pm1_falling_amp_scratch"
+  cfg.save_interval = 500
+  cfg.max_iterations = 8_000
+  cfg.load_optimizer = False
+  return cfg

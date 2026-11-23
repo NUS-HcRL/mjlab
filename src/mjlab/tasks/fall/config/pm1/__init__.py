@@ -8,6 +8,7 @@ from .rl_cfg import (
   pm1_falling_amp_protective_finetune_runner_cfg,
   pm1_falling_amp_runner_cfg,
   pm1_falling_amp_scratch_runner_cfg,
+  pm1_falling_amp_scratch_stabilize_runner_cfg,
   pm1_falling_ppo_runner_cfg,
 )
 
@@ -301,5 +302,14 @@ register_mjlab_task(
   env_cfg=pm1_flat_falling_env_cfg(scratch_version=1),
   play_env_cfg=pm1_flat_falling_env_cfg(play=True, scratch_version=1),
   rl_cfg=pm1_falling_amp_scratch_runner_cfg(),
+  runner_cls=MjlabAmpOnPolicyRunner,
+)
+
+# Stabilize Scratch-1: resume with lr 2e-5 + KL early stop, curricula pinned to final.
+register_mjlab_task(
+  task_id="Mjlab-Falling-Flat-PM1-AMP-Scratch-1-Stabilize",
+  env_cfg=pm1_flat_falling_env_cfg(scratch_version=1, scratch_final_stage=True),
+  play_env_cfg=pm1_flat_falling_env_cfg(play=True, scratch_version=1, scratch_final_stage=True),
+  rl_cfg=pm1_falling_amp_scratch_stabilize_runner_cfg(),
   runner_cls=MjlabAmpOnPolicyRunner,
 )

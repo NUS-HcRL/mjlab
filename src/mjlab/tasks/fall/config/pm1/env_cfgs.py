@@ -103,6 +103,7 @@ def pm1_flat_falling_env_cfg(
   scenario_finetune: bool = False,
   scenario_version: int = 1,
   scratch_version: int = 0,
+  scratch_final_stage: bool = False,
 ) -> ManagerBasedRlEnvCfg:
   """Create PM1 flat terrain fall (joint-state tracking) configuration.
 
@@ -135,6 +136,8 @@ def pm1_flat_falling_env_cfg(
     mix), slip friction / trip steps, force thresholds tightened by curriculum, and an
     orientation-independent ``limb_spread`` posture guard (no xy envelope box) with
     thresholds just above the AMP reference maxima.
+  scratch_final_stage: with scratch_version, pin every curriculum to its last stage
+    from step 0 (resuming resets ``common_step_counter``), for continuing a scratch run.
   """
   if scratch_version > 0 and (contact_peak_finetune or scenario_finetune or protective_finetune):
     raise ValueError("scratch_version is a standalone config, not a finetune option")
@@ -378,6 +381,8 @@ def pm1_flat_falling_env_cfg(
     cfg.scene.spec_fn = mdp.add_trip_steps_to_spec
   if scratch_version > 0:
     _apply_scratch_cfg(cfg, scratch_version, contact_reward_force_scales)
+    if scratch_final_stage:
+      _pin_curricula_to_last_stage(cfg)
   # cfg.events["reset_base"].params["motion_files"] = ("data/fall_with_obs_history/policy_switch_walking_combined.csv",)
   cfg.events["reset_base"].params["data_root_body_name"] = "LINK_BASE"
   # AMP: expert ``.npz`` only (do not mix with reset CSV pool above).
@@ -532,3 +537,14 @@ def _apply_scratch_cfg(
       ],
     },
   )
+
+
+def _pin_curricula_to_last_stage(cfg: ManagerBasedRlEnvCfg) -> None:
+  """Every staged curriculum term -> its last stage, active from step 0."""
+  if cfg.curriculum is None:
+    return
+  for term in cfg.curriculum.values():
+    for key in ("stages", "pulse_stages", "effort_stages", "weight_stages"):
+      stages = term.params.get(key)
+      if stages:
+        term.params[key] = [_last_stage_at_start(stages[-1])]
