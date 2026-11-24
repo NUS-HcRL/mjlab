@@ -1,0 +1,66 @@
+ros2_dyn=False dt=0.005 decimation=4 envs=1024 ckpt=2026-11-21_00-42-43/model_90989.pt  alive_to_end=1024
+dir             n   any>=400  head  torso  hand   p90_any(N)  shoulder|q|max  hand-torso xy max
+forward         128  0.01     0.00  0.00  0.01   0        1.70           0.45
+forward_left    128  0.00     0.00  0.00  0.00   0        1.40           0.44
+left            128  0.00     0.00  0.00  0.00   0        1.50           0.43
+backward_left   128  0.00     0.00  0.00  0.00   0        1.47           0.44
+backward        128  0.00     0.00  0.00  0.00   0        1.65           0.44
+backward_right  128  0.00     0.00  0.00  0.00   0        1.37           0.46
+right           128  0.00     0.00  0.00  0.00   0        1.33           0.48
+forward_right   128  0.00     0.00  0.00  0.00   0        1.46           0.46
+ALL             1024  0.00
+ros2_dyn=True dt=0.005 decimation=4 envs=1024 ckpt=2026-11-21_00-42-43/model_90989.pt  alive_to_end=1024
+dir             n   any>=400  head  torso  hand   p90_any(N)  shoulder|q|max  hand-torso xy max
+forward         124  0.00     0.00  0.00  0.00   0        1.56           0.44
+forward_left    130  0.00     0.00  0.00  0.00   71        2.51           0.48
+left            126  0.00     0.00  0.00  0.00   0        1.45           0.42
+backward_left   125  0.00     0.00  0.00  0.00   0        1.51           0.40
+backward        109  0.00     0.00  0.00  0.00   0        1.77           0.42
+backward_right  145  0.00     0.00  0.00  0.00   0        1.17           0.46
+right           137  0.00     0.00  0.00  0.00   0        1.24           0.48
+forward_right   128  0.02     0.00  0.02  0.00   0        1.36           0.44
+ALL             1024  0.00
+ros2_dyn=False dt=0.005 decimation=4 envs=1024 ckpt=2026-11-24_00-13-34_con2/model_51000.pt  alive_to_end=1024
+dir             n   any>=400  head  torso  hand   p90_any(N)  shoulder|q|max  hand-torso xy max
+forward         128  0.03     0.02  0.02  0.01   12        2.14           0.49
+forward_left    128  0.02     0.00  0.02  0.00   112        2.16           0.48
+left            128  0.00     0.00  0.00  0.00   0        2.17           0.48
+backward_left   128  0.02     0.00  0.02  0.00   0        2.15           0.49
+backward        128  0.00     0.00  0.00  0.00   0        2.14           0.48
+backward_right  128  0.00     0.00  0.00  0.00   0        2.13           0.48
+right           128  0.00     0.00  0.00  0.00   0        2.14           0.50
+forward_right   128  0.00     0.00  0.00  0.00   0        2.14           0.48
+ALL             1024  0.01
+ros2_dyn=True dt=0.005 decimation=4 envs=1024 ckpt=2026-11-24_00-13-34_con2/model_51000.pt  alive_to_end=1024
+dir             n   any>=400  head  torso  hand   p90_any(N)  shoulder|q|max  hand-torso xy max
+forward         116  0.00     0.00  0.00  0.00   0        2.12           0.45
+forward_left    123  0.00     0.00  0.00  0.00   0        2.22           0.58
+left            133  0.00     0.00  0.00  0.00   90        2.21           0.46
+backward_left   148  0.00     0.00  0.00  0.00   0        2.20           0.49
+backward        138  0.00     0.00  0.00  0.00   0        2.16           0.44
+backward_right  125  0.00     0.00  0.00  0.00   0        2.14           0.50
+right           116  0.00     0.00  0.00  0.00   0        2.13           0.51
+forward_right   125  0.00     0.00  0.00  0.00   0        2.13           0.44
+ALL             1024  0.00
+ros2_dyn=False dt=0.005 decimation=4 envs=1024 ckpt=2026-11-23_17-42-56_con1/model_50500.pt  alive_to_end=1024
+dir             n   any>=400  head  torso  hand   p90_any(N)  shoulder|q|max  hand-torso xy max
+forward         128  0.01     0.00  0.00  0.01   0        1.04           0.48
+forward_left    128  0.01     0.00  0.00  0.01   0        1.23           0.49
+left            128  0.00     0.00  0.00  0.00   0        0.87           0.48
+backward_left   128  0.00     0.00  0.00  0.00   0        0.74           0.49
+backward        128  0.02     0.00  0.02  0.00   0        0.75           0.47
+backward_right  128  0.02     0.00  0.01  0.01   0        0.63           0.47
+right           128  0.00     0.00  0.00  0.00   0        0.57           0.47
+forward_right   128  0.01     0.00  0.00  0.01   0        0.62           0.45
+ALL             1024  0.01
+ros2_dyn=True dt=0.005 decimation=4 envs=1024 ckpt=2026-11-23_17-42-56_con1/model_50500.pt  alive_to_end=1024
+dir             n   any>=400  head  torso  hand   p90_any(N)  shoulder|q|max  hand-torso xy max
+forward         126  0.01     0.01  0.01  0.01   0        0.42           0.43
+forward_left    127  0.00     0.00  0.00  0.00   0        1.70           0.54
+left            145  0.04     0.00  0.02  0.02   134        1.19           0.49
+backward_left   139  0.16     0.00  0.16  0.00   541        0.86           0.50
+backward        117  0.00     0.00  0.00  0.00   0        0.81           0.46
+backward_right  116  0.00     0.00  0.00  0.00   0        0.67           0.48
+right           142  0.00     0.00  0.00  0.00   0        0.41           0.47
+forward_right   112  0.00     0.00  0.00  0.00   0        0.50           0.42
+ALL             1024  0.03

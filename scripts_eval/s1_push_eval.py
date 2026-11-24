@@ -79,6 +79,10 @@ th = yaw + ang[di]
 fvec = torch.stack([torch.cos(th), torch.sin(th), torch.zeros_like(th)], -1) * a.force
 peak = {g: torch.zeros(env.num_envs, device=dev) for g in groups}
 alive = torch.ones(env.num_envs, dtype=torch.bool, device=dev)
+# arm extent: max |shoulder pitch| and max horizontal hand-to-torso distance
+sh_ids = rob.find_joints((".*SHOULDER_PITCH_L", ".*SHOULDER_PITCH_R"))[0]
+hand_ids = rob.find_bodies(("LINK_ELBOW_END_L", "LINK_ELBOW_END_R"))[0]
+sh_max = torch.zeros(env.num_envs, device=dev); hand_far = torch.zeros(env.num_envs, device=dev)
 push_steps = int(round(a.push_s / 0.02))
 with torch.no_grad():
   for t in range(int(a.seconds / 0.02)):
@@ -89,13 +93,17 @@ with torch.no_grad():
     fn = torch.linalg.vector_norm(sensor.data.force, dim=-1)
     for g in groups:
       peak[g] = torch.where(alive, torch.maximum(peak[g], fn[:, gidx[g]].amax(-1)), peak[g])
+    sh = rob.data.joint_pos[:, sh_ids].abs().amax(-1)
+    hd = torch.linalg.vector_norm(rob.data.body_link_pos_w[:, hand_ids, :2] - rob.data.body_link_pos_w[:, torso, :2], dim=-1).amax(-1)
+    sh_max = torch.where(alive, torch.maximum(sh_max, sh), sh_max)
+    hand_far = torch.where(alive, torch.maximum(hand_far, hd), hand_far)
     alive &= ~(term | trunc)
 anyp = torch.stack(list(peak.values()), -1).amax(-1)
 print(f"ros2_dyn={a.ros2_dyn} dt={a.dt} decimation={dec} envs={env.num_envs} ckpt={a.ckpt.split('/')[-2]}/{a.ckpt.split('/')[-1]}  alive_to_end={int(alive.sum())}")
-print(f"{'dir':15s} n   any>=400  head  torso  hand   p90_any(N)")
+print(f"{'dir':15s} n   any>=400  head  torso  hand   p90_any(N)  shoulder|q|max  hand-torso xy max")
 for k, n in enumerate(DIRS):
   m = di == k
   print(f"{n:15s} {int(m.sum()):3d}  {float((anyp[m] >= 400).float().mean()):.2f}     " +
         "  ".join(f"{float((peak[g][m] >= 400).float().mean()):.2f}" for g in groups) +
-        f"   {float(anyp[m].quantile(0.9)):.0f}")
+        f"   {float(anyp[m].quantile(0.9)):.0f}        {float(sh_max[m].mean()):.2f}           {float(hand_far[m].mean()):.2f}")
 print(f"{'ALL':15s} {env.num_envs:3d}  {float((anyp >= 400).float().mean()):.2f}")
