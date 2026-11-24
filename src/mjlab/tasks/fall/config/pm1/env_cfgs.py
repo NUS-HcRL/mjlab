@@ -11,6 +11,7 @@ from mjlab.asset_zoo.robots.engineai_pm01.pm01_8 import (
   EFFORT_LIMIT_Q25,
   PM_PROTECTIVE_BODY_NAMES,
   PM_Q25_ACTUATOR_INDICES,
+  PM_ROS2_GEOM_ROBOT_CFG,
 )
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs.mdp.actions import JointPositionActionCfg
@@ -105,6 +106,7 @@ def pm1_flat_falling_env_cfg(
   scratch_version: int = 0,
   scratch_final_stage: bool = False,
   constrained_version: int = 0,
+  constrained_scenario: int = 0,
 ) -> ManagerBasedRlEnvCfg:
   """Create PM1 flat terrain fall (joint-state tracking) configuration.
 
@@ -139,6 +141,10 @@ def pm1_flat_falling_env_cfg(
     thresholds just above the AMP reference maxima.
   scratch_final_stage: with scratch_version, pin every curriculum to its last stage
     from step 0 (resuming resets ``common_step_counter``), for continuing a scratch run.
+  constrained_scenario: >0 (needs scenario_finetune, scratch_version=0) = constrained AMP
+    on the ft12 (Scenario-8) environment with the ros2 mesh collision geometry: the
+    hand-tuned forbidden-force / feet_spread / body_envelope penalties are replaced by
+    Lagrangian constraints with margins below the 400 N acceptance line.
   constrained_version: >0 (needs scratch_version + scratch_final_stage) = constrained
     AMP: the hand-tuned forbidden-force penalty / termination penalty / limb_spread
     weight are replaced by ``LagrangianConstraintCost`` (per-constraint multipliers
@@ -385,6 +391,10 @@ def pm1_flat_falling_env_cfg(
       params={"field": "geom_pos"},
     )
     cfg.scene.spec_fn = mdp.add_trip_steps_to_spec
+  if constrained_scenario > 0:
+    if not scenario_finetune or scratch_version > 0:
+      raise ValueError("constrained_scenario requires scenario_finetune and scratch_version=0")
+    _apply_constrained_scenario_cfg(cfg, constrained_scenario)
   if scratch_version > 0:
     _apply_scratch_cfg(cfg, scratch_version, contact_reward_force_scales)
     if scratch_final_stage:
@@ -558,6 +568,44 @@ def _pin_curricula_to_last_stage(cfg: ManagerBasedRlEnvCfg) -> None:
       stages = term.params.get(key)
       if stages:
         term.params[key] = [_last_stage_at_start(stages[-1])]
+
+
+def _apply_constrained_scenario_cfg(cfg: ManagerBasedRlEnvCfg, version: int) -> None:
+  """Constrained-3: Scenario-8 env + ros2 mesh geometry + Lagrangian constraints."""
+  del version
+  # ros2 sim collision geometry (limb meshes); more contacts per env than primitives.
+  cfg.scene.entities = {"robot": PM_ROS2_GEOM_ROBOT_CFG}
+  cfg.sim.nconmax = 100
+  cfg.sim.njmax = 2400
+  for name in ("forbidden_contact_force_penalty", "feet_spread", "body_envelope"):
+    cfg.rewards.pop(name, None)
+  cfg.rewards["lagrangian"] = RewardTermCfg(
+    func=mdp.LagrangianConstraintCost(
+      sensor_name="body_contact_force",
+      contact_groups={
+        "head": ("LINK_HEAD_YAW",),
+        "torso": ("LINK_TORSO_YAW",),
+        "hand": ("LINK_ELBOW_END_L", "LINK_ELBOW_END_R"),
+      },
+      # mjlab (dt 0.005, solref clamped to 0.01) under-reads ros2 (stiffer, dt 0.002)
+      # contact peaks, so the limits sit well below the 400 N acceptance line.
+      contact_limits={"head": 200.0, "torso": 200.0, "hand": 150.0},
+      budgets={"head": 0.01, "torso": 0.01, "hand": 0.02, "limb": 0.005},
+      limb_params={
+        "max_foot_separation": 0.8,
+        "max_hip_abduction": 0.4,
+        "max_foot_height": 0.4,
+        "max_hand_lateral": 0.5,
+      },
+      start_ratio=0.5,
+      init_lambda=1.0,
+      lambda_lr=0.5,
+      lambda_max=300.0,  # 150-200 N limits need larger multipliers than con2 (hand ~95 at 200 N)
+      rate_ema=0.99,
+      update_every=30,
+    ),
+    weight=1.0,
+  )
 
 
 def _apply_constrained_cfg(cfg: ManagerBasedRlEnvCfg, constrained_version: int) -> None:

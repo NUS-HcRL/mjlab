@@ -451,6 +451,32 @@ PM_ROS2_GEOM_ROBOT_CFG = replace(
   PM_ROBOT_CFG, spec_fn=get_spec_ros2_geom, collisions=(PM_ROS2_GEOM_COLLISION,)
 )
 
+# Full ros2-sim contact model: mesh geometry + ros2 contact parameters
+# (serial_pm_v2_mesh.xml: body condim 6, friction 1, solimp 0.9 0.95, solref 0.0005;
+#  feet solimp 0.93 0.97 0.001, solref 0.001, margin 0.0015). MuJoCo clamps solref
+#  timeconst to >= 2*timestep, so the stiffness only takes effect at small dt.
+def get_spec_ros2_contact() -> mujoco.MjSpec:
+  spec = get_spec_ros2_geom()
+  for g in spec.geoms:
+    if g.name.startswith("collision_") and re.search(r"_foot(_toe)?$", g.name):
+      g.margin = 0.0015
+  return spec
+
+
+_FOOT = r"^collision_(left|right)_foot(_toe)?$"
+PM_ROS2_CONTACT_COLLISION = CollisionCfg(
+  geom_names_expr=(r"^collision_",),
+  condim=6,
+  priority={_FOOT: 1},
+  friction=(1.0, 0.005, 0.0001),
+  solimp={_FOOT: (0.93, 0.97, 0.001), r"^collision_(?!(left|right)_foot)": (0.9, 0.95, 0.001)},
+  solref={_FOOT: (0.001, 1.0), r"^collision_(?!(left|right)_foot)": (0.0005, 1.0)},
+)
+
+PM_ROS2_CONTACT_ROBOT_CFG = replace(
+  PM_ROBOT_CFG, spec_fn=get_spec_ros2_contact, collisions=(PM_ROS2_CONTACT_COLLISION,)
+)
+
 PM_ACTION_SCALE: dict[str, float] = {}
 for a in PM_ARTICULATION.actuators:
   assert isinstance(a, BuiltinPositionActuatorCfg)

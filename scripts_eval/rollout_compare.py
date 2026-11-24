@@ -8,6 +8,7 @@ from mjlab.envs import ManagerBasedRlEnv
 from mjlab.tasks.registry import load_env_cfg
 ap = argparse.ArgumentParser(); ap.add_argument("ckpt"); ap.add_argument("row"); ap.add_argument("run")
 ap.add_argument("--dt", type=float, default=0.005); ap.add_argument("--ros2_dyn", action="store_true"); ap.add_argument("--ros2_effort", action="store_true"); ap.add_argument("--envs", type=int, default=32)
+ap.add_argument("--ros2_contact", action="store_true")
 a = ap.parse_args(); dev = "cuda:0"
 cfg = load_env_cfg("Mjlab-Falling-Flat-PM1-AMP-Scratch-1"); cfg.scene.num_envs = a.envs
 dec = int(round(0.02 / a.dt)); cfg.sim.mujoco.timestep = a.dt; cfg.decimation = dec
@@ -18,6 +19,12 @@ if a.ros2_dyn:
     dataclasses.replace(x, frictionloss=0.8, **({"armature": 0.039175} if abs(x.armature - 0.0067) < 1e-6 else {}))
     for x in rc.articulation.actuators))
   cfg.scene.entities = {**cfg.scene.entities, "robot": rc}
+if a.ros2_contact:
+  import dataclasses
+  from mjlab.asset_zoo.robots.engineai_pm01 import pm01_8 as _P
+  _o = cfg.scene.entities["robot"]
+  cfg.scene.entities = {**cfg.scene.entities, "robot": dataclasses.replace(_o, spec_fn=_P.PM_ROS2_CONTACT_ROBOT_CFG.spec_fn, collisions=_P.PM_ROS2_CONTACT_ROBOT_CFG.collisions)}
+  cfg.sim.nconmax = 120
 rb = cfg.events["reset_base"].params; rb["motion_files"] = (a.row,); rb["data_probability"] = 1.0; rb["data_category_probabilities"] = {}
 for k in ("push_robot", "slip_friction"): cfg.events.pop(k, None)
 cfg.curriculum.pop("reset_force_pulse", None)
