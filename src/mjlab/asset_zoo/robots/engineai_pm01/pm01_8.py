@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from pathlib import Path
+import re
 
 import mujoco
 
@@ -414,6 +415,42 @@ PM_PROTECTIVE_FINETUNE_ROBOT_CFG = replace(
 )
 
 # Action scaling similar to @unitree_g1
+# ros2-sim (engineai_ros2 "mesh" collision model) geometry: limb/pelvis collisions are the
+# link STL meshes (convex hulls) instead of primitives; feet boxes, hand spheres, head and
+# torso meshes are unchanged. Policies trained on the primitive model fail ros2 S1 pushes
+# (con2: 130/392 >=400N) but pass when ros2 uses the primitive model (2/79), 2026-11-25.
+PM_ROS2_MESH_BODIES: tuple[str, ...] = tuple(
+  f"LINK_{n}_{s}"
+  for s in ("L", "R")
+  for n in ("HIP_PITCH", "HIP_ROLL", "HIP_YAW", "KNEE_PITCH", "SHOULDER_PITCH",
+            "SHOULDER_ROLL", "SHOULDER_YAW", "ELBOW_PITCH", "ELBOW_YAW")
+) + ("LINK_BASE",)
+_KEEP_PRIMITIVES = re.compile(r"^collision_(left|right)_(foot|foot_toe|elbow_end)$")
+
+
+def get_spec_ros2_geom() -> mujoco.MjSpec:
+  spec = get_spec()
+  for g in list(spec.geoms):
+    if (g.name.startswith("collision_") and g.parent.name in PM_ROS2_MESH_BODIES
+        and not _KEEP_PRIMITIVES.match(g.name)):
+      spec.delete(g)
+  for b in PM_ROS2_MESH_BODIES:
+    body = spec.body(b)
+    body.add_geom(name=f"collision_mesh_{b}", type=mujoco.mjtGeom.mjGEOM_MESH, meshname=b,
+                  contype=1, conaffinity=1, group=3)
+  return spec
+
+
+PM_ROS2_GEOM_COLLISION = replace(
+  PM_NAMED_FULL_COLLISION,
+  solimp={**PM_NAMED_FULL_COLLISION.solimp, r"^collision_mesh_": SOLIMP_CONTACT_DEFAULT},
+  solref={**PM_NAMED_FULL_COLLISION.solref, r"^collision_mesh_": SOLREF_CONTACT_DEFAULT},
+)
+
+PM_ROS2_GEOM_ROBOT_CFG = replace(
+  PM_ROBOT_CFG, spec_fn=get_spec_ros2_geom, collisions=(PM_ROS2_GEOM_COLLISION,)
+)
+
 PM_ACTION_SCALE: dict[str, float] = {}
 for a in PM_ARTICULATION.actuators:
   assert isinstance(a, BuiltinPositionActuatorCfg)

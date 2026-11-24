@@ -20,6 +20,7 @@ ap.add_argument("--envs", type=int, default=1024); ap.add_argument("--seconds", 
 ap.add_argument("--task", default="Mjlab-Falling-Flat-PM1-AMP-Scratch-1")
 ap.add_argument("--takeover", default="", help="reset CSV of ros2 takeover states (walkpush-style, with direction); replaces the manual push")
 ap.add_argument("--ros2_dyn", action="store_true", help="use the ros2 sim joint dynamics: Q25 armature 0.039175, frictionloss 0.8 on all joints")
+ap.add_argument("--ros2_geom", action="store_true", help="ros2 mesh collision geometry (PM_ROS2_GEOM_ROBOT_CFG)")
 ap.add_argument("--force", type=float, default=200.0); ap.add_argument("--push_s", type=float, default=0.4)
 a = ap.parse_args()
 dev = "cuda:0"
@@ -44,6 +45,13 @@ if a.ros2_dyn:
     new.append(dataclasses.replace(act, **kw))
   rob_cfg.articulation = dataclasses.replace(rob_cfg.articulation, actuators=tuple(new))
   cfg.scene.entities = {**cfg.scene.entities, "robot": rob_cfg}
+if a.ros2_geom:
+  import dataclasses
+  from mjlab.asset_zoo.robots.engineai_pm01.pm01_8 import PM_ROS2_GEOM_ROBOT_CFG
+  old = cfg.scene.entities["robot"]
+  new = dataclasses.replace(old, spec_fn=PM_ROS2_GEOM_ROBOT_CFG.spec_fn, collisions=PM_ROS2_GEOM_ROBOT_CFG.collisions)
+  cfg.scene.entities = {**cfg.scene.entities, "robot": new}
+  cfg.sim.nconmax = 120
 rb = cfg.events["reset_base"].params
 rb["data_probability"] = 0.0
 for k in ("push_robot", "slip_friction") + (() if a.takeover else ("push_force_pulse",)):
@@ -99,7 +107,7 @@ with torch.no_grad():
     hand_far = torch.where(alive, torch.maximum(hand_far, hd), hand_far)
     alive &= ~(term | trunc)
 anyp = torch.stack(list(peak.values()), -1).amax(-1)
-print(f"ros2_dyn={a.ros2_dyn} dt={a.dt} decimation={dec} envs={env.num_envs} ckpt={a.ckpt.split('/')[-2]}/{a.ckpt.split('/')[-1]}  alive_to_end={int(alive.sum())}")
+print(f"ros2_geom={a.ros2_geom} ros2_dyn={a.ros2_dyn} dt={a.dt} decimation={dec} envs={env.num_envs} ckpt={a.ckpt.split('/')[-2]}/{a.ckpt.split('/')[-1]}  alive_to_end={int(alive.sum())}")
 print(f"{'dir':15s} n   any>=400  head  torso  hand   p90_any(N)  shoulder|q|max  hand-torso xy max")
 for k, n in enumerate(DIRS):
   m = di == k
