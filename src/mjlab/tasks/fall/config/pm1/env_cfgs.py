@@ -607,6 +607,9 @@ def _apply_constrained_scenario_cfg(cfg: ManagerBasedRlEnvCfg, version: int) -> 
       lambda_max=300.0,  # 150-200 N limits need larger multipliers than con2 (hand ~95 at 200 N)
       rate_ema=0.99,
       update_every=30,
+      # v4 (con6): con3 failed ros2 walk-push (33/397) and slip (31/322) forward falls
+      # while meeting the global budget; give every reset scenario its own multipliers.
+      per_category=version >= 4,
     ),
     weight=1.0,
   )

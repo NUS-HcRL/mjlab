@@ -1205,8 +1205,15 @@ class LagrangianConstraintCost:
     lambda_max: float = 100.0,
     rate_ema: float = 0.99,
     update_every: int = 30,
+    per_category: bool = False,
   ) -> None:
     self.sensor_name = sensor_name
+    # per_category: one multiplier per (constraint, reset scenario) so that rare
+    # scenarios (walk-push, slip) cannot be traded off against the common ones under a
+    # single global budget; scenario = slip / trip / walkpush / other (see _categories).
+    self.per_category = per_category
+    self.cats = ["other", "slip", "trip", "walkpush"] if per_category else ["all"]
+    self._cat: torch.Tensor | None = None
     self.contact_groups = contact_groups
     self.contact_limits = contact_limits
     self.budgets = budgets
@@ -1217,8 +1224,9 @@ class LagrangianConstraintCost:
     self.rate_ema = rate_ema
     self.update_every = update_every
     self.names = list(contact_groups) + (["limb"] if limb_params is not None else [])
-    self.lambdas = {n: float(init_lambda) for n in self.names}
-    self.rates = {n: 0.0 for n in self.names}
+    self.lam = torch.full((len(self.names), len(self.cats)), float(init_lambda))
+    self.rate = torch.zeros(len(self.names), len(self.cats))
+    self.budget_vec = torch.tensor([budgets[n] for n in self.names]).unsqueeze(1)
     self._group_idx: dict[str, list[int]] | None = None
     self._viol: torch.Tensor | None = None  # (N, G) episode violation / cost sum
     self._steps: torch.Tensor | None = None
@@ -1230,6 +1238,23 @@ class LagrangianConstraintCost:
     self._group_idx = {g: [names.index(b) for b in bodies] for g, bodies in self.contact_groups.items()}
     self._viol = torch.zeros(env.num_envs, len(self.names), device=env.device)
     self._steps = torch.zeros(env.num_envs, device=env.device)
+    self._cat = torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
+
+  def _categories(self, env: ManagerBasedRlEnv) -> torch.Tensor:
+    n = env.num_envs
+    cat = torch.zeros(n, dtype=torch.long, device=env.device)
+    if not self.per_category:
+      return cat
+    slip = getattr(env, "_fall_slip_reset_mask", None)
+    trip = getattr(env, "_fall_trip_dir", None)
+    dirw = getattr(env, "_fall_last_reset_data_direction_w", None)
+    if isinstance(dirw, torch.Tensor) and dirw.shape[0] == n:
+      cat = torch.where(torch.linalg.vector_norm(dirw, dim=-1) > 0, 3, cat)
+    if isinstance(trip, torch.Tensor) and trip.shape[0] == n:
+      cat = torch.where(trip > 0, 2, cat)
+    if isinstance(slip, torch.Tensor) and slip.shape[0] == n:
+      cat = torch.where(slip, 1, cat)
+    return cat
 
   def __call__(self, env: ManagerBasedRlEnv) -> torch.Tensor:
     if self._group_idx is None or self._viol is None or self._viol.shape[0] != env.num_envs:
@@ -1257,15 +1282,13 @@ class LagrangianConstraintCost:
     # Non-finite physics (later terminated as invalid) must not poison the EMA rates.
     cost = torch.nan_to_num(torch.stack(costs, dim=-1), nan=0.0, posinf=0.0, neginf=0.0)
     self._viol.nan_to_num_(nan=0.0, posinf=0.0, neginf=0.0)
-    lam = torch.tensor([self.lambdas[n] for n in self.names], device=env.device)
+    assert self._cat is not None
+    self._cat = self._categories(env)
+    lam = self.lam.to(env.device)[:, self._cat].T  # (N, G)
     env._lagrangian_penalty = (cost * lam).sum(dim=-1) * env.step_dt  # type: ignore[attr-defined]
     self._calls += 1
     if self._calls % self.update_every == 0:
-      for n in self.names:
-        self.lambdas[n] = min(
-          self.lambda_max,
-          max(0.0, self.lambdas[n] + self.lambda_lr * (self.rates[n] - self.budgets[n])),
-        )
+      self.lam = torch.clamp(self.lam + self.lambda_lr * (self.rate - self.budget_vec), 0.0, self.lambda_max)
     return torch.zeros(env.num_envs, device=env.device)
 
   def reset(self, env_ids: torch.Tensor | slice | None = None) -> dict[str, torch.Tensor]:
@@ -1280,18 +1303,27 @@ class LagrangianConstraintCost:
       if self.limb_params is not None:
         v = v.clone()
         v[:, -1] = v[:, -1] / steps[done]  # mean per-step hinge
-      batch = v.mean(dim=0)
-      w = 1.0 - self.rate_ema ** int(done.sum())  # EMA weight grows with batch size
-      for k, n in enumerate(self.names):
-        b = float(batch[k])
-        if not math.isfinite(self.rates[n]):
-          self.rates[n] = 0.0
-        if math.isfinite(b):
-          self.rates[n] = (1.0 - w) * self.rates[n] + w * b
+      assert self._cat is not None
+      cats = self._cat[env_ids][done].cpu()
+      v = v.cpu()
+      for j in range(len(self.cats)):
+        sel = cats == j
+        cnt = int(sel.sum())
+        if cnt == 0:
+          continue
+        batch = v[sel].mean(dim=0)
+        w = 1.0 - self.rate_ema ** cnt  # EMA weight grows with batch size
+        ok = torch.isfinite(batch)
+        self.rate[:, j] = torch.nan_to_num(self.rate[:, j], nan=0.0)
+        self.rate[ok, j] = (1.0 - w) * self.rate[ok, j] + w * batch[ok]
     self._viol[env_ids] = 0.0
     self._steps[env_ids] = 0.0
     out = {}
-    for n in self.names:
-      out[f"Lagrangian/lambda_{n}"] = torch.tensor(self.lambdas[n])
-      out[f"Lagrangian/rate_{n}"] = torch.tensor(self.rates[n])
+    for k, n in enumerate(self.names):
+      out[f"Lagrangian/lambda_{n}"] = self.lam[k].max()
+      out[f"Lagrangian/rate_{n}"] = self.rate[k].max()
+      if self.per_category:
+        for j, c in enumerate(self.cats):
+          out[f"Lagrangian/lambda_{n}_{c}"] = self.lam[k, j].clone()
+          out[f"Lagrangian/rate_{n}_{c}"] = self.rate[k, j].clone()
     return out

@@ -405,3 +405,25 @@ register_mjlab_task(
   rl_cfg=pm1_falling_amp_constrained_frozen_disc_runner_cfg(),
   runner_cls=MjlabAmpOnPolicyRunner,
 )
+
+# Constrained-6: Constrained-5 + per-scenario (slip/trip/walkpush/other) Lagrange multipliers.
+register_mjlab_task(
+  task_id="Mjlab-Falling-Flat-PM1-AMP-Constrained-6",
+  env_cfg=pm1_flat_falling_env_cfg(
+    contact_peak_finetune=True,
+    contact_peak_elbow_end_term_force=200.0,
+    scenario_finetune=True,
+    scenario_version=8,
+    constrained_scenario=4,
+  ),
+  play_env_cfg=pm1_flat_falling_env_cfg(
+    play=True,
+    contact_peak_finetune=True,
+    contact_peak_elbow_end_term_force=200.0,
+    scenario_finetune=True,
+    scenario_version=8,
+    constrained_scenario=4,
+  ),
+  rl_cfg=pm1_falling_amp_constrained_frozen_disc_runner_cfg(),
+  runner_cls=MjlabAmpOnPolicyRunner,
+)
