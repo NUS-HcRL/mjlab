@@ -572,7 +572,9 @@ def _pin_curricula_to_last_stage(cfg: ManagerBasedRlEnvCfg) -> None:
 
 def _apply_constrained_scenario_cfg(cfg: ManagerBasedRlEnvCfg, version: int) -> None:
   """Constrained-3: Scenario-8 env + ros2 mesh geometry + Lagrangian constraints."""
-  del version
+  # v2 (con4): con3 lands with feet 0.80 m apart in every ros2 S1 run (sitting on the
+  # limb hinge, ft12 median 0.31 / p90 0.58) and ankles ~0.27 m up; tighten both.
+  foot_sep, foot_h = (0.6, 0.3) if version >= 2 else (0.8, 0.4)
   # ros2 sim collision geometry (limb meshes); more contacts per env than primitives.
   cfg.scene.entities = {"robot": PM_ROS2_GEOM_ROBOT_CFG}
   cfg.sim.nconmax = 100
@@ -592,9 +594,9 @@ def _apply_constrained_scenario_cfg(cfg: ManagerBasedRlEnvCfg, version: int) -> 
       contact_limits={"head": 200.0, "torso": 200.0, "hand": 150.0},
       budgets={"head": 0.01, "torso": 0.01, "hand": 0.02, "limb": 0.005},
       limb_params={
-        "max_foot_separation": 0.8,
+        "max_foot_separation": foot_sep,
         "max_hip_abduction": 0.4,
-        "max_foot_height": 0.4,
+        "max_foot_height": foot_h,
         "max_hand_lateral": 0.5,
       },
       start_ratio=0.5,
