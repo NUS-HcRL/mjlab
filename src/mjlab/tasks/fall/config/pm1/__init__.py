@@ -383,3 +383,25 @@ register_mjlab_task(
   rl_cfg=pm1_falling_amp_constrained_frozen_disc_runner_cfg(),
   runner_cls=MjlabAmpOnPolicyRunner,
 )
+
+# Constrained-5: limb limits feet 0.45 m apart, ankles 0.18 m (user: like ft12, no lifted soles).
+register_mjlab_task(
+  task_id="Mjlab-Falling-Flat-PM1-AMP-Constrained-5",
+  env_cfg=pm1_flat_falling_env_cfg(
+    contact_peak_finetune=True,
+    contact_peak_elbow_end_term_force=200.0,
+    scenario_finetune=True,
+    scenario_version=8,
+    constrained_scenario=3,
+  ),
+  play_env_cfg=pm1_flat_falling_env_cfg(
+    play=True,
+    contact_peak_finetune=True,
+    contact_peak_elbow_end_term_force=200.0,
+    scenario_finetune=True,
+    scenario_version=8,
+    constrained_scenario=3,
+  ),
+  rl_cfg=pm1_falling_amp_constrained_frozen_disc_runner_cfg(),
+  runner_cls=MjlabAmpOnPolicyRunner,
+)

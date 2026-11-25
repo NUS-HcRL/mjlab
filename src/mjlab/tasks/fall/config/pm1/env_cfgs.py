@@ -574,7 +574,9 @@ def _apply_constrained_scenario_cfg(cfg: ManagerBasedRlEnvCfg, version: int) -> 
   """Constrained-3: Scenario-8 env + ros2 mesh geometry + Lagrangian constraints."""
   # v2 (con4): con3 lands with feet 0.80 m apart in every ros2 S1 run (sitting on the
   # limb hinge, ft12 median 0.31 / p90 0.58) and ankles ~0.27 m up; tighten both.
-  foot_sep, foot_h = (0.6, 0.3) if version >= 2 else (0.8, 0.4)
+  # v3 (con5, user 2026-11-25): feet 0.3-0.5 m apart like ft12 and feet kept down
+  # (lifted soles waste energy) -> 0.45 m / 0.18 m (ft12 ankle median 0.13 m).
+  foot_sep, foot_h = (0.45, 0.18) if version >= 3 else (0.6, 0.3) if version >= 2 else (0.8, 0.4)
   # ros2 sim collision geometry (limb meshes); more contacts per env than primitives.
   cfg.scene.entities = {"robot": PM_ROS2_GEOM_ROBOT_CFG}
   cfg.sim.nconmax = 100
