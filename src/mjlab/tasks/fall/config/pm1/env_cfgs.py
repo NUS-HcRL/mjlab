@@ -593,7 +593,10 @@ def _apply_constrained_scenario_cfg(cfg: ManagerBasedRlEnvCfg, version: int) -> 
       },
       # mjlab (dt 0.005, solref clamped to 0.01) under-reads ros2 (stiffer, dt 0.002)
       # contact peaks, so the limits sit well below the 400 N acceptance line.
-      contact_limits={"head": 200.0, "torso": 200.0, "hand": 150.0},
+      # v6 (con8): con7 (no turning + hand 150 N) was infeasible: hand and turn
+      # multipliers both hit the cap and forbidden terminations rose to 27%. A front fall
+      # lands on the forearms, so give the hands 300 N (still below the 400 N line).
+      contact_limits={"head": 200.0, "torso": 200.0, "hand": 300.0 if version >= 6 else 150.0},
       budgets={"head": 0.01, "torso": 0.01, "hand": 0.02, "limb": 0.005, "turn": 0.03},
       limb_params={
         "max_foot_separation": foot_sep,
