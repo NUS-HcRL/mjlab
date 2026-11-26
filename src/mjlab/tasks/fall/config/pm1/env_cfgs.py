@@ -581,7 +581,7 @@ def _apply_constrained_scenario_cfg(cfg: ManagerBasedRlEnvCfg, version: int) -> 
   cfg.scene.entities = {"robot": PM_ROS2_GEOM_ROBOT_CFG}
   cfg.sim.nconmax = 100
   cfg.sim.njmax = 2400
-  if version >= 6:
+  if version == 6:
     # con8: the Scenario-8 env still terminates on elbow_end >= 200 N, which kills every
     # forearm-landing front fall (46% forbidden terminations); let the Lagrangian handle
     # the hands and keep only a catastrophic-impact termination.
@@ -603,7 +603,7 @@ def _apply_constrained_scenario_cfg(cfg: ManagerBasedRlEnvCfg, version: int) -> 
       # v6 (con8): con7 (no turning + hand 150 N) was infeasible: hand and turn
       # multipliers both hit the cap and forbidden terminations rose to 27%. A front fall
       # lands on the forearms, so give the hands 300 N (still below the 400 N line).
-      contact_limits={"head": 200.0, "torso": 200.0, "hand": 300.0 if version >= 6 else 150.0},
+      contact_limits={"head": 200.0, "torso": 200.0, "hand": 300.0 if version == 6 else 150.0},
       budgets={"head": 0.01, "torso": 0.01, "hand": 0.02, "limb": 0.005, "turn": 0.03},
       limb_params={
         "max_foot_separation": foot_sep,
@@ -623,10 +623,33 @@ def _apply_constrained_scenario_cfg(cfg: ManagerBasedRlEnvCfg, version: int) -> 
       # v5 (con7, user 2026-11-26): forward pushes should fall forward (knees, then bent
       # elbows) instead of turning around into Back_3; with the hand limit kept, the
       # policy has to adapt the front-fall trajectory to spare the hands.
-      turn_params={"max_turn": 1.0} if version >= 5 else None,
+      turn_params={"max_turn": 1.0} if version in (5, 6) else None,
     ),
     weight=1.0,
   )
+  if version >= 7:
+    # v7 (con9): contact-model randomization. mjlab (mujoco_warp) and the ros2 sim (CPU
+    # MuJoCo, stiff mesh contacts) disagree on impact forces and even rank policies in
+    # reverse, so the policy must not exploit one contact model: per-env, per-reset
+    # robot contact stiffness / impedance / friction / margin.
+    def rob():  # fresh cfg per term (resolve() mutates it)
+      return SceneEntityCfg("robot", geom_names=(r"^collision_.*$",))
+    cfg.events["dr_contact_solref"] = EventTermCfg(
+      func=mdp.randomize_field, mode="reset", domain_randomization=True,
+      params={"field": "geom_solref", "ranges": (0.004, 0.03), "distribution": "log_uniform", "asset_cfg": rob()},
+    )
+    cfg.events["dr_contact_solimp"] = EventTermCfg(
+      func=mdp.randomize_field, mode="reset", domain_randomization=True,
+      params={"field": "geom_solimp", "ranges": {0: (0.85, 0.92), 1: (0.93, 0.99)}, "asset_cfg": rob()},
+    )
+    cfg.events["dr_contact_friction"] = EventTermCfg(
+      func=mdp.randomize_field, mode="reset", domain_randomization=True,
+      params={"field": "geom_friction", "ranges": (0.5, 1.5), "asset_cfg": SceneEntityCfg("robot", geom_names=(r"^collision_(?!(left|right)_foot).*$",))},
+    )
+    cfg.events["dr_contact_margin"] = EventTermCfg(
+      func=mdp.randomize_field, mode="reset", domain_randomization=True,
+      params={"field": "geom_margin", "ranges": (0.0, 0.004), "asset_cfg": rob()},
+    )
 
 
 def _apply_constrained_cfg(cfg: ManagerBasedRlEnvCfg, constrained_version: int) -> None:
