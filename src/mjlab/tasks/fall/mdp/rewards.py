@@ -1206,6 +1206,7 @@ class LagrangianConstraintCost:
     rate_ema: float = 0.99,
     update_every: int = 30,
     per_category: bool = False,
+    turn_params: dict | None = None,
   ) -> None:
     self.sensor_name = sensor_name
     # per_category: one multiplier per (constraint, reset scenario) so that rare
@@ -1223,7 +1224,17 @@ class LagrangianConstraintCost:
     self.lambda_max = lambda_max
     self.rate_ema = rate_ema
     self.update_every = update_every
-    self.names = list(contact_groups) + (["limb"] if limb_params is not None else [])
+    # turn: no large heading change while falling (keeps front falls front falls instead
+    # of turning around into a back fall). Heading = horizontal direction of the pelvis
+    # lateral (y) axis, which stays horizontal in front/back falls; ignored while the
+    # y axis is near vertical (side falls). Episode measure = any step with
+    # |heading change| > max_turn; per-step cost = hinge in rad.
+    self.turn_params = turn_params
+    self.names = (list(contact_groups) + (["limb"] if limb_params is not None else [])
+                  + (["turn"] if turn_params is not None else []))
+    self._limb_k = len(contact_groups) if limb_params is not None else None
+    self._turn_k = len(self.names) - 1 if turn_params is not None else None
+    self._head0: torch.Tensor | None = None
     self.lam = torch.full((len(self.names), len(self.cats)), float(init_lambda))
     self.rate = torch.zeros(len(self.names), len(self.cats))
     self.budget_vec = torch.tensor([budgets[n] for n in self.names]).unsqueeze(1)
@@ -1277,7 +1288,23 @@ class LagrangianConstraintCost:
     if self.limb_params is not None:
       c = -limb_spread_penalty(env, **self.limb_params)
       costs.append(c)
-      self._viol[:, -1] += c
+      self._viol[:, self._limb_k] += c
+    if self.turn_params is not None:
+      rob = env.scene["robot"]
+      q = rob.data.root_link_quat_w  # wxyz
+      w, x, y, z = q[:, 0], q[:, 1], q[:, 2], q[:, 3]
+      yx, yy, yz = 2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x)
+      head = torch.atan2(-yx, yy)  # heading of the body x-axis implied by the lateral axis
+      valid = yz.abs() < 0.7
+      if self._head0 is None or self._head0.shape[0] != env.num_envs:
+        self._head0 = head.clone()
+      first = self._steps == 0
+      self._head0 = torch.where(first, head, self._head0)
+      d = torch.remainder(head - self._head0 + math.pi, 2 * math.pi) - math.pi
+      mt = float(self.turn_params.get("max_turn", 1.0))
+      c = torch.where(valid, torch.clamp(d.abs() - mt, min=0.0), torch.zeros_like(d))
+      costs.append(c)
+      self._viol[:, self._turn_k] = torch.maximum(self._viol[:, self._turn_k], (c > 0).float())
     self._steps += 1.0
     # Non-finite physics (later terminated as invalid) must not poison the EMA rates.
     cost = torch.nan_to_num(torch.stack(costs, dim=-1), nan=0.0, posinf=0.0, neginf=0.0)
@@ -1302,7 +1329,7 @@ class LagrangianConstraintCost:
       v = self._viol[env_ids][done]
       if self.limb_params is not None:
         v = v.clone()
-        v[:, -1] = v[:, -1] / steps[done]  # mean per-step hinge
+        v[:, self._limb_k] = v[:, self._limb_k] / steps[done]  # mean per-step hinge
       assert self._cat is not None
       cats = self._cat[env_ids][done].cpu()
       v = v.cpu()

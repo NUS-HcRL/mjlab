@@ -594,7 +594,7 @@ def _apply_constrained_scenario_cfg(cfg: ManagerBasedRlEnvCfg, version: int) -> 
       # mjlab (dt 0.005, solref clamped to 0.01) under-reads ros2 (stiffer, dt 0.002)
       # contact peaks, so the limits sit well below the 400 N acceptance line.
       contact_limits={"head": 200.0, "torso": 200.0, "hand": 150.0},
-      budgets={"head": 0.01, "torso": 0.01, "hand": 0.02, "limb": 0.005},
+      budgets={"head": 0.01, "torso": 0.01, "hand": 0.02, "limb": 0.005, "turn": 0.03},
       limb_params={
         "max_foot_separation": foot_sep,
         "max_hip_abduction": 0.4,
@@ -610,6 +610,10 @@ def _apply_constrained_scenario_cfg(cfg: ManagerBasedRlEnvCfg, version: int) -> 
       # v4 (con6): con3 failed ros2 walk-push (33/397) and slip (31/322) forward falls
       # while meeting the global budget; give every reset scenario its own multipliers.
       per_category=version >= 4,
+      # v5 (con7, user 2026-11-26): forward pushes should fall forward (knees, then bent
+      # elbows) instead of turning around into Back_3; with the hand limit kept, the
+      # policy has to adapt the front-fall trajectory to spare the hands.
+      turn_params={"max_turn": 1.0} if version >= 5 else None,
     ),
     weight=1.0,
   )
