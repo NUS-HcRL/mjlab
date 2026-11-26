@@ -581,6 +581,13 @@ def _apply_constrained_scenario_cfg(cfg: ManagerBasedRlEnvCfg, version: int) -> 
   cfg.scene.entities = {"robot": PM_ROS2_GEOM_ROBOT_CFG}
   cfg.sim.nconmax = 100
   cfg.sim.njmax = 2400
+  if version >= 6:
+    # con8: the Scenario-8 env still terminates on elbow_end >= 200 N, which kills every
+    # forearm-landing front fall (46% forbidden terminations); let the Lagrangian handle
+    # the hands and keep only a catastrophic-impact termination.
+    cfg.terminations["forbidden_body_contact_force"].params["body_force_thresholds"].update(
+      {"LINK_ELBOW_END_L": 800.0, "LINK_ELBOW_END_R": 800.0}
+    )
   for name in ("forbidden_contact_force_penalty", "feet_spread", "body_envelope"):
     cfg.rewards.pop(name, None)
   cfg.rewards["lagrangian"] = RewardTermCfg(
