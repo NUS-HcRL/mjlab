@@ -22,9 +22,10 @@ ap.add_argument("--takeover", default="", help="reset CSV of ros2 takeover state
 ap.add_argument("--ros2_dyn", action="store_true", help="use the ros2 sim joint dynamics: Q25 armature 0.039175, frictionloss 0.8 on all joints")
 ap.add_argument("--ros2_geom", action="store_true", help="ros2 mesh collision geometry (PM_ROS2_GEOM_ROBOT_CFG)")
 ap.add_argument("--ros2_contact", action="store_true", help="ros2 mesh geometry + ros2 contact params (PM_ROS2_CONTACT_ROBOT_CFG)")
+ap.add_argument("--body_frame", action="store_true", help="push in the torso frame like the ros2 sim (rotates with the torso)")
 ap.add_argument("--force", type=float, default=200.0); ap.add_argument("--push_s", type=float, default=0.4)
 a = ap.parse_args()
-dev = "cuda:0"
+dev = os.environ.get("DEV", "cuda:0")
 cfg = load_env_cfg(a.task)
 cfg.scene.num_envs = a.envs
 dec = int(round(0.02 / a.dt))
@@ -97,7 +98,14 @@ push_steps = int(round(a.push_s / 0.02))
 with torch.no_grad():
   for t in range(int(a.seconds / 0.02)):
     if not a.takeover:
-      f = fvec if t < push_steps else torch.zeros_like(fvec)
+      if a.body_frame:
+        if t == 0:
+          from mjlab.utils.lab_api.math import quat_apply_inverse, quat_apply
+          f_local = quat_apply_inverse(rob.data.body_link_quat_w[:, torso[0]], fvec)
+        fw = quat_apply(rob.data.body_link_quat_w[:, torso[0]], f_local)
+        f = fw if t < push_steps else torch.zeros_like(fvec)
+      else:
+        f = fvec if t < push_steps else torch.zeros_like(fvec)
       rob.write_external_wrench_to_sim(f.unsqueeze(1), torch.zeros_like(f).unsqueeze(1), body_ids=torso)
     obs, _, term, trunc, _ = env.step(actor(obs["policy"]))
     fn = torch.linalg.vector_norm(sensor.data.force, dim=-1)
