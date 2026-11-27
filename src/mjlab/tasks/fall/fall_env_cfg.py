@@ -382,9 +382,9 @@ def make_fall_env_cfg() -> ManagerBasedRlEnvCfg:
         # Arm contacts only: the torso and the hands (elbow_end) must not be rewarded
         # for touching the ground in time (user, 2026-11-27); they are limited by the
         # forbidden-contact terms instead.
+        # Shoulder roll (the shoulder itself) is penalized by the force / impact terms and
+        # the forbidden-contact termination, so it is not rewarded here either.
         upper_body_names=(
-          "LINK_SHOULDER_ROLL_L",
-          "LINK_SHOULDER_ROLL_R",
           "LINK_SHOULDER_YAW_L",
           "LINK_SHOULDER_YAW_R",
           "LINK_ELBOW_PITCH_L",
