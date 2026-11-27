@@ -1354,3 +1354,178 @@ class LagrangianConstraintCost:
           out[f"Lagrangian/lambda_{n}_{c}"] = self.lam[k, j].clone()
           out[f"Lagrangian/rate_{n}_{c}"] = self.rate[k, j].clone()
     return out
+
+
+class TorsoSettleReward:
+  """One-time bonus when the torso first touches the ground SLOWLY after a lower-body pad
+  contact (the end of a controlled back fall: hips, then elbows, then lie down).
+
+  Not a reward for hitting with the torso: the torso contact counts only if it happens at
+  least ``min_delay_s`` after the first pad contact and the torso speed is below
+  ``max_speed``; a fast torso contact gives nothing (the force / impact / forbidden terms
+  handle it). No penalty when the torso never touches the ground.
+  """
+
+  def __init__(
+    self,
+    pad_sensor_name: str,
+    body_sensor_name: str,
+    lower_pad_names: tuple[str, ...],
+    torso_body_name: str = "LINK_TORSO_YAW",
+    min_delay_s: float = 0.15,
+    max_speed: float = 0.5,
+    min_lower_contact_force: float = 20.0,
+    bonus: float = 1.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+  ) -> None:
+    self.pad_sensor_name = pad_sensor_name
+    self.body_sensor_name = body_sensor_name
+    self.lower_pad_names = lower_pad_names
+    self.torso_body_name = torso_body_name
+    self.min_delay_s = min_delay_s
+    self.max_speed = max_speed
+    self.min_lower_contact_force = min_lower_contact_force
+    self.bonus = bonus
+    self.asset_cfg = asset_cfg
+    self._lower_ids: list[int] | None = None
+    self._torso_sensor_id: int | None = None
+    self._torso_body_id: int | None = None
+    self._lower_time: torch.Tensor | None = None
+    self._done: torch.Tensor | None = None
+    self._settled: torch.Tensor | None = None
+
+  def _init(self, env: ManagerBasedRlEnv) -> None:
+    pad = env.scene[self.pad_sensor_name]
+    body = env.scene[self.body_sensor_name]
+    pnames = _get_sensor_body_names(pad)
+    bnames = _get_sensor_body_names(body)
+    self._lower_ids = [i for i, n in enumerate(pnames) if n in self.lower_pad_names]
+    self._torso_sensor_id = bnames.index(self.torso_body_name)
+    asset: Entity = env.scene[self.asset_cfg.name]
+    self._torso_body_id = asset.find_bodies((self.torso_body_name,), preserve_order=True)[0][0]
+    n = env.num_envs
+    self._lower_time = torch.full((n,), -1.0, device=env.device)
+    self._done = torch.zeros(n, dtype=torch.bool, device=env.device)
+    self._settled = torch.zeros(n, dtype=torch.bool, device=env.device)
+
+  def reset(self, env_ids: torch.Tensor | slice | None = None) -> dict[str, torch.Tensor]:
+    if self._done is None:
+      return {}
+    if env_ids is None:
+      env_ids = slice(None)
+    assert self._lower_time is not None and self._settled is not None
+    out = {"Metrics/torso_settle/rate": _mean_selected(self._settled.float(), env_ids)}
+    self._lower_time[env_ids] = -1.0
+    self._done[env_ids] = False
+    self._settled[env_ids] = False
+    return out
+
+  def __call__(self, env: ManagerBasedRlEnv) -> torch.Tensor:
+    if self._done is None or self._done.shape[0] != env.num_envs:
+      self._init(env)
+    assert self._lower_ids is not None and self._lower_time is not None
+    assert self._done is not None and self._settled is not None
+    pad = env.scene[self.pad_sensor_name]
+    body = env.scene[self.body_sensor_name]
+    assert pad.data.found is not None and pad.data.force is not None
+    assert body.data.found is not None
+    now = env.sim.data.time
+    lower_f = torch.norm(pad.data.force[:, self._lower_ids], dim=-1).max(dim=-1).values
+    lower_ok = torch.any(pad.data.found[:, self._lower_ids] > 0, dim=-1) & (
+      lower_f >= self.min_lower_contact_force
+    )
+    first_lower = lower_ok & (self._lower_time < 0.0)
+    self._lower_time = torch.where(first_lower, now, self._lower_time)
+    torso_first = body.compute_first_contact(dt=env.step_dt)[:, self._torso_sensor_id]
+    asset: Entity = env.scene[self.asset_cfg.name]
+    speed = torch.norm(asset.data.body_link_lin_vel_w[:, self._torso_body_id], dim=-1)
+    ok = (
+      torso_first
+      & ~self._done
+      & (self._lower_time >= 0.0)
+      & ((now - self._lower_time) >= self.min_delay_s)
+      & (speed < self.max_speed)
+    )
+    self._done |= torso_first
+    self._settled |= ok
+    return self.bonus * ok.float() / max(float(env.step_dt), 1e-6)
+
+
+class EarlyUpperContactPenalty:
+  """Penalty (no reward) when torso / hands / shoulders touch the ground BEFORE a lower-body
+  pad contact, or within ``min_delay_s`` after it. Restores the early-contact penalty that
+  ``LowerBodyThenUpperBodyContactReward`` applied to these links when they were in its
+  upper list, without rewarding their later ("timely") contact.
+  """
+
+  def __init__(
+    self,
+    pad_sensor_name: str,
+    body_sensor_name: str,
+    lower_pad_names: tuple[str, ...],
+    early_body_names: tuple[str, ...],
+    min_delay_s: float = 0.15,
+    min_lower_contact_force: float = 20.0,
+    early_penalty: float = 4.0,
+    early_force_scale: float = 0.002,
+    max_force: float = 1000.0,
+  ) -> None:
+    self.pad_sensor_name = pad_sensor_name
+    self.body_sensor_name = body_sensor_name
+    self.lower_pad_names = lower_pad_names
+    self.early_body_names = early_body_names
+    self.min_delay_s = min_delay_s
+    self.min_lower_contact_force = min_lower_contact_force
+    self.early_penalty = early_penalty
+    self.early_force_scale = early_force_scale
+    self.max_force = max_force
+    self._lower_ids: list[int] | None = None
+    self._early_ids: list[int] | None = None
+    self._lower_time: torch.Tensor | None = None
+    self._penalized: torch.Tensor | None = None
+
+  def _init(self, env: ManagerBasedRlEnv) -> None:
+    pnames = _get_sensor_body_names(env.scene[self.pad_sensor_name])
+    bnames = _get_sensor_body_names(env.scene[self.body_sensor_name])
+    self._lower_ids = [i for i, n in enumerate(pnames) if n in self.lower_pad_names]
+    self._early_ids = [i for i, n in enumerate(bnames) if n in self.early_body_names]
+    n = env.num_envs
+    self._lower_time = torch.full((n,), -1.0, device=env.device)
+    self._penalized = torch.zeros(n, dtype=torch.bool, device=env.device)
+
+  def reset(self, env_ids: torch.Tensor | slice | None = None) -> dict[str, torch.Tensor]:
+    if self._penalized is None:
+      return {}
+    if env_ids is None:
+      env_ids = slice(None)
+    assert self._lower_time is not None
+    out = {"Metrics/early_upper/rate": _mean_selected(self._penalized.float(), env_ids)}
+    self._lower_time[env_ids] = -1.0
+    self._penalized[env_ids] = False
+    return out
+
+  def __call__(self, env: ManagerBasedRlEnv) -> torch.Tensor:
+    if self._penalized is None or self._penalized.shape[0] != env.num_envs:
+      self._init(env)
+    assert self._lower_ids is not None and self._early_ids is not None
+    assert self._lower_time is not None and self._penalized is not None
+    pad = env.scene[self.pad_sensor_name]
+    body = env.scene[self.body_sensor_name]
+    assert pad.data.found is not None and pad.data.force is not None
+    assert body.data.found is not None and body.data.force is not None
+    now = env.sim.data.time
+    lower_f = torch.norm(pad.data.force[:, self._lower_ids], dim=-1).max(dim=-1).values
+    lower_ok = torch.any(pad.data.found[:, self._lower_ids] > 0, dim=-1) & (
+      lower_f >= self.min_lower_contact_force
+    )
+    self._lower_time = torch.where(lower_ok & (self._lower_time < 0.0), now, self._lower_time)
+    has_lower = self._lower_time >= 0.0
+    early_now = torch.any(body.data.found[:, self._early_ids] > 0, dim=-1) & (
+      ~has_lower | ((now - self._lower_time) < self.min_delay_s)
+    )
+    event = early_now & ~self._penalized
+    self._penalized |= early_now
+    f = torch.norm(body.data.force[:, self._early_ids], dim=-1).max(dim=-1).values
+    f = torch.nan_to_num(f, nan=self.max_force, posinf=self.max_force, neginf=0.0).clamp_max(self.max_force)
+    rate = -self.early_force_scale * f * early_now.float()
+    return rate - self.early_penalty * event.float() / max(float(env.step_dt), 1e-6)

@@ -234,6 +234,22 @@ def pm1_flat_falling_env_cfg(
     ltu.sensor_name = "pad_contact_force"
     ltu.lower_body_names = PM_LEG_PAD_GEOMS
     ltu.upper_body_names = PM_ARM_PAD_GEOMS
+    if protector_pads >= 3:
+      # Keep the old early-contact penalty for torso / hands / shoulder roll (they were in
+      # the upper list before): touching the ground before the leg pads (or < 0.15 s
+      # after) is penalized; their later contact is NOT rewarded (user, 2026-11-27).
+      cfg.rewards["early_upper_contact"] = RewardTermCfg(
+        func=mdp.EarlyUpperContactPenalty(
+          pad_sensor_name="pad_contact_force",
+          body_sensor_name="body_contact_force",
+          lower_pad_names=PM_LEG_PAD_GEOMS,
+          early_body_names=(
+            "LINK_TORSO_YAW", "LINK_ELBOW_END_L", "LINK_ELBOW_END_R",
+            "LINK_SHOULDER_ROLL_L", "LINK_SHOULDER_ROLL_R",
+          ),
+        ),
+        weight=0.10,
+      )
 
   joint_pos_action = cfg.actions["joint_pos"]
   assert isinstance(joint_pos_action, JointPositionActionCfg)
