@@ -477,6 +477,74 @@ PM_ROS2_CONTACT_ROBOT_CFG = replace(
   PM_ROBOT_CFG, spec_fn=get_spec_ros2_contact, collisions=(PM_ROS2_CONTACT_COLLISION,)
 )
 
+# Protector pads (user, 2026-11-27). Front fall: knee pad = lower 1/3 of the hip_yaw
+# (thigh) cylinder + knee joint cylinder + upper 1/2 of the knee1 (shin) box, and the
+# elbow pad = shoulder_yaw + elbow_pitch geoms. Back fall: hip pad = hip_pitch + hip_roll
+# geoms, and the elbow pad. The hip_yaw / knee1 primitives are split along their axis
+# into a non-pad part (keeps the name) and a "<name>_pad" part; the union is unchanged,
+# so the physics is identical to PM_ROBOT_CFG.
+PM_LEG_PAD_GEOMS: tuple[str, ...] = tuple(
+  f"collision_{s}_{n}" for s in ("left", "right")
+  for n in ("hip_yaw_pad", "knee_pitch", "knee1_pad", "hip", "hip_roll")
+)
+PM_ARM_PAD_GEOMS: tuple[str, ...] = tuple(
+  f"collision_{s}_{n}" for s in ("left", "right")
+  for n in ("shoulder_yaw", "elbow_pitch", "elbow_capsule")
+)
+
+
+def _split_geom(spec: mujoco.MjSpec, name: str, keep_frac: float, pad_at_low_z: bool) -> None:
+  import numpy as np
+
+  g = [x for x in spec.geoms if x.name == name][0]
+  q = np.array(g.quat, float)
+  q /= np.linalg.norm(q)
+  R = np.zeros(9)
+  mujoco.mju_quat2Mat(R, q)
+  R = R.reshape(3, 3)
+  k = 1 if g.type == mujoco.mjtGeom.mjGEOM_CYLINDER else 2
+  h = float(g.size[k])
+  h_keep, h_pad = h * keep_frac, h * (1.0 - keep_frac)
+  c = np.array(g.pos, float)
+  sgn = -1.0 if pad_at_low_z else 1.0
+  pad = g.parent.add_geom(
+    name=name + "_pad", type=g.type, quat=q, pos=c + R @ np.array([0, 0, sgn * (h - h_pad)]),
+    contype=g.contype, conaffinity=g.conaffinity, group=g.group, friction=g.friction,
+    condim=g.condim, solref=g.solref, solimp=g.solimp,
+  )
+  size = np.array(g.size, float)
+  size[k] = h_pad
+  pad.size = size
+  size = np.array(g.size, float)
+  size[k] = h_keep
+  g.size = size
+  g.pos = c + R @ np.array([0, 0, -sgn * (h - h_keep)])
+
+
+def get_spec_pads() -> mujoco.MjSpec:
+  spec = get_spec()
+  for side in ("left", "right"):
+    _split_geom(spec, f"collision_{side}_hip_yaw", keep_frac=2.0 / 3.0, pad_at_low_z=True)
+    _split_geom(spec, f"collision_{side}_knee1", keep_frac=0.5, pad_at_low_z=False)
+  return spec
+
+
+def _with_pad_patterns(d: dict) -> dict:
+  out = dict(d)
+  for k, v in d.items():
+    for n in ("hip_yaw", "knee1"):
+      if k.endswith(f"_{n}$"):
+        out[k[:-1] + "_pad$"] = v
+  return out
+
+
+PM_PAD_COLLISION = replace(
+  PM_NAMED_FULL_COLLISION,
+  solimp=_with_pad_patterns(PM_NAMED_FULL_COLLISION.solimp),
+  solref=_with_pad_patterns(PM_NAMED_FULL_COLLISION.solref),
+)
+PM_PAD_ROBOT_CFG = replace(PM_ROBOT_CFG, spec_fn=get_spec_pads, collisions=(PM_PAD_COLLISION,))
+
 PM_ACTION_SCALE: dict[str, float] = {}
 for a in PM_ARTICULATION.actuators:
   assert isinstance(a, BuiltinPositionActuatorCfg)

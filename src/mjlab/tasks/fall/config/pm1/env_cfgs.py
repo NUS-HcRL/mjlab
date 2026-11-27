@@ -12,6 +12,9 @@ from mjlab.asset_zoo.robots.engineai_pm01.pm01_8 import (
   PM_PROTECTIVE_BODY_NAMES,
   PM_Q25_ACTUATOR_INDICES,
   PM_ROS2_GEOM_ROBOT_CFG,
+  PM_PAD_ROBOT_CFG,
+  PM_LEG_PAD_GEOMS,
+  PM_ARM_PAD_GEOMS,
 )
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs.mdp.actions import JointPositionActionCfg
@@ -107,6 +110,7 @@ def pm1_flat_falling_env_cfg(
   scratch_final_stage: bool = False,
   constrained_version: int = 0,
   constrained_scenario: int = 0,
+  protector_pads: bool = False,
 ) -> ManagerBasedRlEnvCfg:
   """Create PM1 flat terrain fall (joint-state tracking) configuration.
 
@@ -166,7 +170,8 @@ def pm1_flat_falling_env_cfg(
   cfg = make_fall_env_cfg()
 
   cfg.scene.entities = {
-    "robot": PM_PROTECTIVE_FINETUNE_ROBOT_CFG if protective_finetune else PM_ROBOT_CFG
+    "robot": PM_PROTECTIVE_FINETUNE_ROBOT_CFG if protective_finetune
+    else PM_PAD_ROBOT_CFG if protector_pads else PM_ROBOT_CFG
   }
 
   # Self-collision detection for PM1
@@ -206,6 +211,27 @@ def pm1_flat_falling_env_cfg(
     self_collision_cfg,
     body_contact_force_cfg,
   )
+  if protector_pads:
+    # Geom-level ground contacts so the contact-order reward sees the pads, not whole
+    # links (a pad is only part of the hip_yaw / knee1 links).
+    pad_contact_cfg = ContactSensorCfg(
+      name="pad_contact_force",
+      primary=ContactMatch(
+        mode="geom", pattern=PM_LEG_PAD_GEOMS + PM_ARM_PAD_GEOMS, entity="robot"
+      ),
+      secondary=ContactMatch(mode="body", pattern="terrain"),
+      fields=("force", "found"),
+      reduce="maxforce",
+      num_slots=1,
+      track_air_time=True,
+    )
+    if contact_peak_finetune or scratch_version > 0:
+      pad_contact_cfg.peak_force_substeps = cfg.decimation
+    cfg.scene.sensors = cfg.scene.sensors + (pad_contact_cfg,)
+    ltu = cfg.rewards["lower_then_upper_contact"].func
+    ltu.sensor_name = "pad_contact_force"
+    ltu.lower_body_names = PM_LEG_PAD_GEOMS
+    ltu.upper_body_names = PM_ARM_PAD_GEOMS
 
   joint_pos_action = cfg.actions["joint_pos"]
   assert isinstance(joint_pos_action, JointPositionActionCfg)

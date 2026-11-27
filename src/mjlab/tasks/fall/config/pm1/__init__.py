@@ -493,3 +493,26 @@ register_mjlab_task(
   rl_cfg=pm1_falling_amp_constrained_frozen_disc_runner_cfg(),
   runner_cls=MjlabAmpOnPolicyRunner,
 )
+
+# Scenario-8 (ft12 env) with protector pads: contact-order reward on pad geoms
+# (knee/hip pads first, then elbow pads).
+register_mjlab_task(
+  task_id="Mjlab-Falling-Flat-PM1-AMP-Contact-Peak-Finetune-Scenario-8-Pads",
+  env_cfg=pm1_flat_falling_env_cfg(
+    contact_peak_finetune=True,
+    contact_peak_elbow_end_term_force=200.0,
+    scenario_finetune=True,
+    scenario_version=8,
+    protector_pads=True,
+  ),
+  play_env_cfg=pm1_flat_falling_env_cfg(
+    play=True,
+    contact_peak_finetune=True,
+    contact_peak_elbow_end_term_force=200.0,
+    scenario_finetune=True,
+    scenario_version=8,
+    protector_pads=True,
+  ),
+  rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
+  runner_cls=MjlabAmpOnPolicyRunner,
+)
