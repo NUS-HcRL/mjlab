@@ -379,8 +379,10 @@ def make_fall_env_cfg() -> ManagerBasedRlEnvCfg:
           "LINK_KNEE_PITCH_L",
           "LINK_KNEE_PITCH_R",
         ),
+        # Arm contacts only: the torso and the hands (elbow_end) must not be rewarded
+        # for touching the ground in time (user, 2026-11-27); they are limited by the
+        # forbidden-contact terms instead.
         upper_body_names=(
-          "LINK_TORSO_YAW",
           "LINK_SHOULDER_ROLL_L",
           "LINK_SHOULDER_ROLL_R",
           "LINK_SHOULDER_YAW_L",
@@ -389,8 +391,6 @@ def make_fall_env_cfg() -> ManagerBasedRlEnvCfg:
           "LINK_ELBOW_PITCH_R",
           "LINK_ELBOW_YAW_L",
           "LINK_ELBOW_YAW_R",
-          "LINK_ELBOW_END_L",
-          "LINK_ELBOW_END_R",
         ),
         min_delay_s=0.15,
         max_delay_s=0.6,
