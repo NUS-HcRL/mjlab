@@ -5,6 +5,8 @@ Usage (mjlab env):
   python scripts_eval/view_collision.py                       # highlight all protector links
   python scripts_eval/view_collision.py LINK_ELBOW_PITCH_L LINK_SHOULDER_YAW_L
   python scripts_eval/view_collision.py --ros2_geom           # mesh limbs used by con3..con9
+  python scripts_eval/view_collision.py --ros2                # the engineai ros2 sim model (pm_v2_mesh.xml);
+                                                               # hip_yaw/knee pads drawn as red overlays
 
 Viewer: collision geoms are group 3 (toggle with key 3), visual meshes group 2 (key 2).
 """
@@ -23,7 +25,14 @@ PROTECTORS = [f"LINK_{n}_{s}" for s in ("L", "R") for n in (
   "HIP_YAW", "KNEE_PITCH", "SHOULDER_YAW", "ELBOW_PITCH", "HIP_PITCH", "HIP_ROLL")]
 import numpy as np
 highlight = set(args or PROTECTORS)
-spec = P.get_spec_ros2_geom() if "--ros2_geom" in sys.argv else P.get_spec()
+import glob
+ROS2 = "--ros2" in sys.argv
+if ROS2:
+  # The engineai ros2 sim model (mesh collision, as used by the ros2 acceptance test).
+  spec = mj.MjSpec.from_file(glob.glob(
+    "/home/romoya-1/SpringWang/engineai_ros2_workspace/src/simulation/*/assets/resource/pm_v2_mesh.xml")[0])
+else:
+  spec = P.get_spec_ros2_geom() if "--ros2_geom" in sys.argv else P.get_spec()
 
 
 def split_geom(g, keep_frac, pad_at_low_z):
@@ -47,7 +56,21 @@ def split_geom(g, keep_frac, pad_at_low_z):
 # Pads (user, 2026-11-27): hip_yaw cylinder = only its lower 1/3 (toward the knee);
 # knee1 box (shin) = only its upper 1/2 (toward the knee).
 PAD_GEOMS, NOT_PAD = set(), set()
-if "--ros2_geom" not in sys.argv:
+if ROS2:
+  # Meshes cannot be cut: overlay the mjlab pad primitives (same link frames) as
+  # translucent, non-colliding red shapes on the hip_yaw / knee links.
+  ref = P.get_spec_pads()
+  for side, sfx in (("left", "L"), ("right", "R")):
+    for gn, bn in ((f"collision_{side}_hip_yaw_pad", f"LINK_HIP_YAW_{sfx}"),
+                   (f"collision_{side}_knee1_pad", f"LINK_KNEE_PITCH_{sfx}"),
+                   (f"collision_{side}_knee_pitch", f"LINK_KNEE_PITCH_{sfx}")):
+      rg = [x for x in ref.geoms if x.name == gn][0]
+      spec.body(bn).add_geom(name="overlay_" + gn, type=rg.type, size=rg.size, pos=rg.pos,
+                             quat=rg.quat, contype=0, conaffinity=0, group=2,
+                             rgba=[1, 0.1, 0.1, 0.9])
+      PAD_GEOMS.add("overlay_" + gn)
+  NOT_PAD = {"__whole_link__"}
+elif "--ros2_geom" not in sys.argv:
   for side in ("left", "right"):
     gy = [g for g in spec.geoms if g.name == f"collision_{side}_hip_yaw"][0]
     split_geom(gy, keep_frac=2 / 3, pad_at_low_z=True)
@@ -62,10 +85,13 @@ if m.nkey:
   mj.mj_resetDataKeyframe(m, d, 0)
 mj.mj_forward(m, d)
 for g in range(m.ngeom):
-  if m.geom_contype[g] or m.geom_conaffinity[g]:
+  if m.geom_contype[g] or m.geom_conaffinity[g] or m.geom(g).name.startswith("overlay_"):
     name = m.body(m.geom_bodyid[g]).name
     gname = m.geom(g).name
-    hl = (gname in PAD_GEOMS) or (name in highlight and gname not in NOT_PAD) if not args else name in highlight
+    if gname.startswith("overlay_"):
+      print(f"{name:22s} {gname:32s} (pad overlay)"); continue
+    whole = name in highlight and not (ROS2 and any(k in name for k in ("HIP_YAW", "KNEE_PITCH")))
+    hl = (gname in PAD_GEOMS) or (whole and gname not in NOT_PAD) if not args else name in highlight
     m.geom_rgba[g] = [1, 0.1, 0.1, 0.8] if hl else [0.2, 0.6, 1.0, 0.35]
     print(f"{name:22s} {gname:32s} size={m.geom_size[g].round(3)} pos={m.geom_pos[g].round(3)}"
           + ("   <-- protector" if hl else ""))
