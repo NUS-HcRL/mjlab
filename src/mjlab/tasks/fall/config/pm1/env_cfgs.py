@@ -13,6 +13,7 @@ from mjlab.asset_zoo.robots.engineai_pm01.pm01_8 import (
   PM_Q25_ACTUATOR_INDICES,
   PM_ROS2_GEOM_ROBOT_CFG,
   PM_PAD_ROBOT_CFG,
+  PM_PAD_ARM_ROBOT_CFG,
   PM_LEG_PAD_GEOMS,
   PM_ARM_PAD_GEOMS,
 )
@@ -110,7 +111,7 @@ def pm1_flat_falling_env_cfg(
   scratch_final_stage: bool = False,
   constrained_version: int = 0,
   constrained_scenario: int = 0,
-  protector_pads: bool = False,
+  protector_pads: int = 0,
 ) -> ManagerBasedRlEnvCfg:
   """Create PM1 flat terrain fall (joint-state tracking) configuration.
 
@@ -171,6 +172,7 @@ def pm1_flat_falling_env_cfg(
 
   cfg.scene.entities = {
     "robot": PM_PROTECTIVE_FINETUNE_ROBOT_CFG if protective_finetune
+    else PM_PAD_ARM_ROBOT_CFG if protector_pads >= 2
     else PM_PAD_ROBOT_CFG if protector_pads else PM_ROBOT_CFG
   }
 

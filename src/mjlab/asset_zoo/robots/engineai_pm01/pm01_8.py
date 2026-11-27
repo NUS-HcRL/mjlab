@@ -545,6 +545,22 @@ PM_PAD_COLLISION = replace(
 )
 PM_PAD_ROBOT_CFG = replace(PM_ROBOT_CFG, spec_fn=get_spec_pads, collisions=(PM_PAD_COLLISION,))
 
+
+def get_spec_pads_arm() -> mujoco.MjSpec:
+  """Pads + an upper-arm (elbow pad) cylinder sized like the ros2 SHOULDER_YAW mesh
+  (r 0.041, z -0.145..0): mjlab's own shoulder_yaw geom is a flat disc that almost never
+  touches the ground, so the elbow-pad landing could not be learned (timely elbow-pad
+  contact 1.9% in ft12pads)."""
+  spec = get_spec_pads()
+  for side in ("left", "right"):
+    g = [x for x in spec.geoms if x.name == f"collision_{side}_shoulder_yaw"][0]
+    g.size = [0.041, 0.072, 0.0]
+    g.pos = [0.0, 0.0, -0.073]
+  return spec
+
+
+PM_PAD_ARM_ROBOT_CFG = replace(PM_PAD_ROBOT_CFG, spec_fn=get_spec_pads_arm)
+
 PM_ACTION_SCALE: dict[str, float] = {}
 for a in PM_ARTICULATION.actuators:
   assert isinstance(a, BuiltinPositionActuatorCfg)
