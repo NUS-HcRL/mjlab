@@ -2,7 +2,7 @@
 collision geoms visible; geoms of the bodies given on the command line are drawn red.
 
 Usage (mjlab env):
-  python scripts_eval/view_collision.py                       # highlight LINK_ELBOW_YAW_L/R
+  python scripts_eval/view_collision.py                       # highlight all protector links
   python scripts_eval/view_collision.py LINK_ELBOW_PITCH_L LINK_SHOULDER_YAW_L
   python scripts_eval/view_collision.py --ros2_geom           # mesh limbs used by con3..con9
 
@@ -17,7 +17,11 @@ sys.path.insert(0, "/home/romoya-1/SpringWang/mjlab/src")
 from mjlab.asset_zoo.robots.engineai_pm01 import pm01_8 as P  # noqa: E402
 
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
-highlight = set(args or ["LINK_ELBOW_YAW_L", "LINK_ELBOW_YAW_R"])
+# Protector links (user's intent): front fall = knee pad (HIP_YAW..KNEE_PITCH) + elbow pad
+# (SHOULDER_YAW..ELBOW_PITCH); back fall = hip pad (HIP_PITCH..HIP_ROLL) + elbow pad.
+PROTECTORS = [f"LINK_{n}_{s}" for s in ("L", "R") for n in (
+  "HIP_YAW", "KNEE_PITCH", "SHOULDER_YAW", "ELBOW_PITCH", "HIP_PITCH", "HIP_ROLL")]
+highlight = set(args or PROTECTORS)
 spec = P.get_spec_ros2_geom() if "--ros2_geom" in sys.argv else P.get_spec()
 spec.worldbody.add_geom(type=mj.mjtGeom.mjGEOM_PLANE, size=[3, 3, 0.1], rgba=[0.8, 0.8, 0.8, 1])
 m = spec.compile()

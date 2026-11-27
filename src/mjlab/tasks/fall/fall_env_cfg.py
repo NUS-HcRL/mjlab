@@ -389,8 +389,6 @@ def make_fall_env_cfg() -> ManagerBasedRlEnvCfg:
           "LINK_SHOULDER_YAW_R",
           "LINK_ELBOW_PITCH_L",
           "LINK_ELBOW_PITCH_R",
-          "LINK_ELBOW_YAW_L",
-          "LINK_ELBOW_YAW_R",
         ),
         min_delay_s=0.15,
         max_delay_s=0.6,
