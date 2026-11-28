@@ -118,6 +118,16 @@ def pm1_falling_amp_contact_peak_finetune_runner_cfg() -> RslRlOnPolicyRunnerCfg
   return cfg
 
 
+def pm1_falling_amp_refswap_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+  """Contact-peak finetune runner for a changed AMP reference set: the discriminator keeps
+  training (a frozen one still encodes the old clips); the actor stays frozen for the first
+  300 iterations so the discriminator adapts to the new clips first."""
+  cfg = pm1_falling_amp_contact_peak_finetune_runner_cfg()
+  assert isinstance(cfg.algorithm, RslRlAmpAlgorithmCfg)
+  cfg.algorithm.freeze_discriminator = False
+  return cfg
+
+
 def pm1_falling_amp_scratch_runner_cfg() -> RslRlOnPolicyRunnerCfg:
   """AMP runner config for from-scratch training (discriminator trains throughout)."""
   cfg = pm1_falling_amp_runner_cfg()

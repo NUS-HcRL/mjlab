@@ -5,6 +5,7 @@ from mjlab.rl.mj_amp_runner import MjlabAmpOnPolicyRunner
 from .env_cfgs import pm1_flat_falling_env_cfg
 from .rl_cfg import (
   pm1_falling_amp_contact_peak_finetune_runner_cfg,
+  pm1_falling_amp_refswap_runner_cfg,
   pm1_falling_amp_protective_finetune_runner_cfg,
   pm1_falling_amp_runner_cfg,
   pm1_falling_amp_scratch_runner_cfg,
@@ -558,5 +559,30 @@ register_mjlab_task(
     protector_pads=3,
   ),
   rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
+  runner_cls=MjlabAmpOnPolicyRunner,
+)
+
+# Pads3 with the revised AMP references (the hand-tuned clip of every direction, hands lifted,
+# limits clipped) and a training discriminator.
+register_mjlab_task(
+  task_id="Mjlab-Falling-Flat-PM1-AMP-Contact-Peak-Finetune-Scenario-8-Pads3-Ref2",
+  env_cfg=pm1_flat_falling_env_cfg(
+    contact_peak_finetune=True,
+    contact_peak_elbow_end_term_force=200.0,
+    scenario_finetune=True,
+    scenario_version=8,
+    protector_pads=3,
+    amp_motion_set=1,
+  ),
+  play_env_cfg=pm1_flat_falling_env_cfg(
+    play=True,
+    contact_peak_finetune=True,
+    contact_peak_elbow_end_term_force=200.0,
+    scenario_finetune=True,
+    scenario_version=8,
+    protector_pads=3,
+    amp_motion_set=1,
+  ),
+  rl_cfg=pm1_falling_amp_refswap_runner_cfg(),
   runner_cls=MjlabAmpOnPolicyRunner,
 )

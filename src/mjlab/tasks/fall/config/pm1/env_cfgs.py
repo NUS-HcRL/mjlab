@@ -112,6 +112,7 @@ def pm1_flat_falling_env_cfg(
   constrained_version: int = 0,
   constrained_scenario: int = 0,
   protector_pads: int = 0,
+  amp_motion_set: int = 0,
 ) -> ManagerBasedRlEnvCfg:
   """Create PM1 flat terrain fall (joint-state tracking) configuration.
 
@@ -451,16 +452,30 @@ def pm1_flat_falling_env_cfg(
   cfg.events["reset_base"].params["data_root_body_name"] = "LINK_BASE"
   # AMP: expert ``.npz`` only (do not mix with reset CSV pool above).
   if cfg.amp is not None:
-    cfg.amp.motion_file = [
-      "motion_file/pm_fall4:v0/Back_3_converted.npz",
-      "motion_file/pm_fall4:v0/Front_1_converted_50fps.npz",
-      "motion_file/pm_fall4:v0/Left_1_converted_50fps.npz",
-      "motion_file/pm_fall4:v0/Right_1_converted_50fps.npz",
-      "motion_file/pm_fall4:v0/LeftFront_1_converted_50fps.npz",
-      "motion_file/pm_fall4:v0/LeftBack_3_converted.npz",
-      "motion_file/pm_fall4:v0/RightFront_1_converted_50fps.npz",
-      "motion_file/pm_fall4:v0/RightBack_3_converted.npz",
-    ]
+    if amp_motion_set == 0:
+      cfg.amp.motion_file = [
+        "motion_file/pm_fall4:v0/Back_3_converted.npz",
+        "motion_file/pm_fall4:v0/Front_1_converted_50fps.npz",
+        "motion_file/pm_fall4:v0/Left_1_converted_50fps.npz",
+        "motion_file/pm_fall4:v0/Right_1_converted_50fps.npz",
+        "motion_file/pm_fall4:v0/LeftFront_1_converted_50fps.npz",
+        "motion_file/pm_fall4:v0/LeftBack_3_converted.npz",
+        "motion_file/pm_fall4:v0/RightFront_1_converted_50fps.npz",
+        "motion_file/pm_fall4:v0/RightBack_3_converted.npz",
+      ]
+    elif amp_motion_set == 1:
+      # The hand-tuned clip of every direction (highest number; Left/Right only have _1), run
+      # through scripts_eval/lift_hands_reference.py: hands >= 3 cm above the floor while the
+      # elbow pads land, source frames clipped onto the hard joint limits. Front_3 also ends with
+      # the knees bent 83/94 deg (Front_1: 20/26).
+      cfg.amp.motion_file = [
+        f"motion_file/pm_fall4_handlift:v0/{n}.npz" for n in (
+          "Back_3_converted", "Front_3_converted", "Left_1_converted_50fps",
+          "Right_1_converted_50fps", "LeftFront_3_converted", "LeftBack_3_converted",
+          "RightFront_3_converted", "RightBack_3_converted")
+      ]
+    else:
+      raise ValueError(f"unknown amp_motion_set {amp_motion_set}")
   # PM1 IMU 传感器名与 G1 不同：imu_angular_velocity / imu_link_linear_velocity
   for group in ("policy", "critic"):
     if "base_ang_vel" in cfg.observations[group].terms:
