@@ -486,6 +486,20 @@ def pm1_flat_falling_env_cfg(
           "RightFront_3_converted", "RightBack_3_converted", "Front_1_converted_50fps",
           "LeftFront_1_converted_50fps", "RightFront_1_converted_50fps")
       ]
+    elif amp_motion_set == 3:
+      # ft12pads3's original set (set 0) with only the hand lift applied: Front_1 (shoulder yaw
+      # 8.6/11.5 deg), Left_1 / Right_1 (2.9 deg). The _3 front clips of sets 1/2 made ros2
+      # forward falls worse (forward_right walk push 10-21, forward trip up to 24/50).
+      cfg.amp.motion_file = [
+        "motion_file/pm_fall4:v0/Back_3_converted.npz",
+        "motion_file/pm_fall4_handlift:v0/Front_1_converted_50fps.npz",
+        "motion_file/pm_fall4_handlift:v0/Left_1_converted_50fps.npz",
+        "motion_file/pm_fall4_handlift:v0/Right_1_converted_50fps.npz",
+        "motion_file/pm_fall4:v0/LeftFront_1_converted_50fps.npz",
+        "motion_file/pm_fall4:v0/LeftBack_3_converted.npz",
+        "motion_file/pm_fall4:v0/RightFront_1_converted_50fps.npz",
+        "motion_file/pm_fall4:v0/RightBack_3_converted.npz",
+      ]
     else:
       raise ValueError(f"unknown amp_motion_set {amp_motion_set}")
   # PM1 IMU 传感器名与 G1 不同：imu_angular_velocity / imu_link_linear_velocity
