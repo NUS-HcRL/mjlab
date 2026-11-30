@@ -474,6 +474,18 @@ def pm1_flat_falling_env_cfg(
           "Right_1_converted_50fps", "LeftFront_3_converted", "LeftBack_3_converted",
           "RightFront_3_converted", "RightBack_3_converted")
       ]
+    elif amp_motion_set == 2:
+      # Set 1 + the hand-lifted _1 front clips, so a forward push can be taken either as the
+      # kneeling elbow-support fall (Front_3) or as the turning fall of Front_1 (ft12pads3
+      # turned forward pushes into back falls and had 0-2 ros2 S2 forward failures; the
+      # set-1 policies fall straight forward and fail 10-14 forward_right walk pushes).
+      cfg.amp.motion_file = [
+        f"motion_file/pm_fall4_handlift:v0/{n}.npz" for n in (
+          "Back_3_converted", "Front_3_converted", "Left_1_converted_50fps",
+          "Right_1_converted_50fps", "LeftFront_3_converted", "LeftBack_3_converted",
+          "RightFront_3_converted", "RightBack_3_converted", "Front_1_converted_50fps",
+          "LeftFront_1_converted_50fps", "RightFront_1_converted_50fps")
+      ]
     else:
       raise ValueError(f"unknown amp_motion_set {amp_motion_set}")
   # PM1 IMU 传感器名与 G1 不同：imu_angular_velocity / imu_link_linear_velocity

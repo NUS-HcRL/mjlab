@@ -636,3 +636,27 @@ register_mjlab_task(
   rl_cfg=pm1_falling_amp_refswap_runner_cfg(),
   runner_cls=MjlabAmpOnPolicyRunner,
 )
+
+# Reference set 3 = set 2 refs + hand-lifted Front_1 / LeftFront_1 / RightFront_1.
+register_mjlab_task(
+  task_id="Mjlab-Falling-Flat-PM1-AMP-Contact-Peak-Finetune-Scenario-8-Pads3-Ref3",
+  env_cfg=pm1_flat_falling_env_cfg(
+    contact_peak_finetune=True,
+    contact_peak_elbow_end_term_force=200.0,
+    scenario_finetune=True,
+    scenario_version=8,
+    protector_pads=3,
+    amp_motion_set=2,
+  ),
+  play_env_cfg=pm1_flat_falling_env_cfg(
+    play=True,
+    contact_peak_finetune=True,
+    contact_peak_elbow_end_term_force=200.0,
+    scenario_finetune=True,
+    scenario_version=8,
+    protector_pads=3,
+    amp_motion_set=2,
+  ),
+  rl_cfg=pm1_falling_amp_refswap_runner_cfg(),
+  runner_cls=MjlabAmpOnPolicyRunner,
+)
