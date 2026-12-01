@@ -141,6 +141,21 @@ class MjlabAmpOnPolicyRunner:
       device=self.device,
       **alg_kwargs,
     )
+    if getattr(self.alg, "symmetry_requested", False):
+      from mjlab.rl.symmetry import build_env_mirror
+
+      policy_groups = tuple(self.cfg["obs_groups"]["policy"])
+      critic_groups = tuple(self.cfg["obs_groups"]["critic"])
+      groups = policy_groups + tuple(g for g in critic_groups if g not in policy_groups)
+      self.alg.set_mirror(
+        build_env_mirror(cast(Any, self.env).unwrapped, groups=groups),
+        policy_groups=policy_groups,
+        critic_groups=critic_groups,
+      )
+      print(
+        f"[INFO] Mirror symmetry: coef={self.alg.symmetry_coef}, "
+        f"augmentation={self.alg.symmetry_data_augmentation}, groups={groups}"
+      )
     self.num_steps_per_env = self.cfg["num_steps_per_env"]
     self.save_interval = self.cfg["save_interval"]
     # init storage and model
@@ -511,6 +526,13 @@ class MjlabAmpOnPolicyRunner:
       "Loss/accuracy_expert", locs["mean_accuracy_expert"], locs["it"]
     )
     writer.add_scalar("Loss/learning_rate", self.alg.learning_rate, locs["it"])
+    symmetry_loss = getattr(self.alg, "last_symmetry_loss", None)
+    if symmetry_loss is not None:
+      writer.add_scalar("Loss/symmetry", symmetry_loss, locs["it"])
+      sym_grads = getattr(self.alg, "last_symmetry_grad_norms", None)
+      if sym_grads is not None:
+        writer.add_scalar("Debug/actor_grad_norm_surrogate", sym_grads[0], locs["it"])
+        writer.add_scalar("Debug/actor_grad_norm_symmetry", sym_grads[1], locs["it"])
     writer.add_scalar(
       "Loss/mean_kl_divergence", locs["mean_kl_divergence"], locs["it"]
     )
@@ -627,6 +649,13 @@ class MjlabAmpOnPolicyRunner:
         f"""{'Mean action noise std:':>{pad}} {mean_std_value.item():.2f}\n"""
       )
 
+    if symmetry_loss is not None:
+      log_string += f"""{'Symmetry loss:':>{pad}} {symmetry_loss:.5f}\n"""
+      sym_grads = getattr(self.alg, "last_symmetry_grad_norms", None)
+      if sym_grads is not None:
+        log_string += (
+          f"""{'Actor grad surr/sym (1st mb):':>{pad}} {sym_grads[0]:.4f} / {sym_grads[1]:.4f}\n"""
+        )
     log_string += ep_string
 
     run_start_iteration = getattr(self, "_run_start_iteration", 0)

@@ -89,6 +89,8 @@ class MjlabAmpPPO:
     kl_early_stop_multiplier: float = 2.0,
     actor_freeze_iterations: int = 0,
     freeze_discriminator: bool = False,
+    symmetry_coef: float = 0.0,
+    symmetry_data_augmentation: bool = False,
   ) -> None:
     self.device = device
     self.desired_kl = desired_kl
@@ -123,6 +125,21 @@ class MjlabAmpPPO:
     self.freeze_discriminator = freeze_discriminator
     self._policy_update_count = 0
 
+    # Left/right mirror symmetry (see mjlab.rl.symmetry and docs/fall_symmetry.md). Both are
+    # off by default; the runner attaches the env mirror via set_mirror() when either is on.
+    #   symmetry_coef > 0: L_sym = mean_(batch, action dims) (mu(mirror(o)) - mirror(mu(o)))^2
+    #     added to the PPO loss (rsl_rl mirror-loss convention: the target side is detached).
+    #   symmetry_data_augmentation: every PPO minibatch is doubled with mirrored
+    #     (obs, action) samples reusing the original old log-prob / advantage / return, as in
+    #     rsl_rl's PPO (exact only for a symmetric policy; KL/entropy use the original half).
+    self.symmetry_coef = float(symmetry_coef)
+    self.symmetry_data_augmentation = bool(symmetry_data_augmentation)
+    self.mirror = None
+    self._mirror_policy_groups: tuple[str, ...] = ("policy",)
+    self._mirror_critic_groups: tuple[str, ...] = ("critic",)
+    self.last_symmetry_loss: float | None = None
+    self.last_symmetry_grad_norms: tuple[float, float] | None = None
+
     self.task_reward_weight = task_reward_weight
     self.disc_reward_weight = disc_reward_weight
     self.disc_epochs = disc_epochs
@@ -141,6 +158,34 @@ class MjlabAmpPPO:
     self.disc_optimizer = optim.Adam(disc_params, lr=disc_lr)
     self.optimizer = _CombinedOptimizer(self.policy_optimizer, self.disc_optimizer)
     self._sanitize_policy_noise()
+
+  @property
+  def symmetry_requested(self) -> bool:
+    return self.symmetry_coef > 0.0 or self.symmetry_data_augmentation
+
+  def set_mirror(
+    self,
+    mirror,
+    policy_groups: tuple[str, ...] | list[str] = ("policy",),
+    critic_groups: tuple[str, ...] | list[str] = ("critic",),
+  ) -> None:
+    """Attach an ObsActionMirror (mjlab.rl.symmetry); enables symmetry loss logging."""
+    self.mirror = mirror
+    self._mirror_policy_groups = tuple(policy_groups)
+    self._mirror_critic_groups = tuple(critic_groups)
+
+  def _mirror_obs(self, obs: TensorDict, critic: bool) -> TensorDict:
+    groups = list(self._mirror_policy_groups)
+    if critic:
+      groups += [g for g in self._mirror_critic_groups if g not in groups]
+    return self.mirror.mirror_obs(obs, groups)
+
+  def compute_symmetry_loss(self, obs: TensorDict) -> torch.Tensor:
+    """L_sym on the policy mean for a batch of raw (unnormalized) observations."""
+    assert self.mirror is not None
+    mu = self.actor_critic.act_inference(obs)
+    mu_m = self.actor_critic.act_inference(self._mirror_obs(obs, critic=False))
+    return (mu_m - self.mirror.mirror_actions(mu).detach()).pow(2).mean()
 
   def _sanitize_policy_noise(self) -> None:
     """Keep policy noise parameters finite and in a safe range."""
@@ -260,6 +305,7 @@ class MjlabAmpPPO:
     mean_new_logp = 0.0
     mean_actor_grad_norm = 0.0
     kl_checks = 0
+    mean_symmetry_loss = 0.0
     actor_frozen = self._policy_update_count < self.actor_freeze_iterations
 
     if self.actor_critic.is_recurrent:
@@ -291,6 +337,27 @@ class MjlabAmpPPO:
       if hidden_states_batch is not None:
         hidden_state_actor, hidden_state_critic = hidden_states_batch
 
+      original_batch_size = actions_batch.shape[0]
+      use_aug = self.mirror is not None and self.symmetry_data_augmentation
+      if use_aug:
+        assert not self.actor_critic.is_recurrent, "symmetry augmentation needs a feed-forward policy"
+        groups = list(self._mirror_policy_groups) + [
+          g for g in self._mirror_critic_groups if g not in self._mirror_policy_groups
+        ]
+        obs_orig = TensorDict(
+          {g: obs_batch[g] for g in groups},
+          batch_size=obs_batch.batch_size,
+          device=obs_batch.device,
+        )
+        obs_batch = torch.cat([obs_orig, self._mirror_obs(obs_orig, critic=True)], dim=0)
+        actions_batch = torch.cat(
+          [actions_batch, self.mirror.mirror_actions(actions_batch)], dim=0
+        )
+        old_actions_log_prob_batch = old_actions_log_prob_batch.repeat(2, 1)
+        target_values_batch = target_values_batch.repeat(2, 1)
+        advantages_batch = advantages_batch.repeat(2, 1)
+        returns_batch = returns_batch.repeat(2, 1)
+
       self.actor_critic.act(
         obs_batch, masks=masks_batch, hidden_states=hidden_state_actor
       )
@@ -298,9 +365,10 @@ class MjlabAmpPPO:
       value_batch = self.actor_critic.evaluate(
         obs_batch, masks=masks_batch, hidden_states=hidden_state_critic
       )
-      mu_batch = self.actor_critic.action_mean
-      sigma_batch = self.actor_critic.action_std
-      entropy_batch = self.actor_critic.entropy
+      mu_full = self.actor_critic.action_mean
+      mu_batch = mu_full[:original_batch_size]
+      sigma_batch = self.actor_critic.action_std[:original_batch_size]
+      entropy_batch = self.actor_critic.entropy[:original_batch_size]
 
       with torch.inference_mode():
         kl = torch.sum(
@@ -326,6 +394,19 @@ class MjlabAmpPPO:
             self.learning_rate = min(1e-2, self.learning_rate * 1.5)
           for param_group in self.policy_optimizer.param_groups:
             param_group["lr"] = self.learning_rate
+
+      symmetry_loss = None
+      if self.mirror is not None:
+        if use_aug:
+          # mu of the mirrored half vs mirror(mu of the original half).
+          mu_mirror_pred = mu_full[original_batch_size:]
+        else:
+          mu_mirror_pred = self.actor_critic.act_inference(
+            self._mirror_obs(obs_batch, critic=False)
+          )
+        symmetry_loss = (
+          mu_mirror_pred - self.mirror.mirror_actions(mu_batch).detach()
+        ).pow(2).mean()
 
       if self.normalize_advantage_per_mini_batch:
         advantages_batch = (advantages_batch - advantages_batch.mean()) / (
@@ -362,6 +443,17 @@ class MjlabAmpPPO:
       else:
         value_loss = (returns_batch - value_batch).pow(2).mean()
 
+      if symmetry_loss is not None and num_updates == 0 and not actor_frozen:
+        # Diagnostics for tuning symmetry_coef: actor-MLP gradient norms of the surrogate
+        # and of the (unweighted) symmetry loss on the first minibatch of the update.
+        actor_params = [p for p in self.actor_critic.actor.parameters() if p.requires_grad]
+        g_surr = torch.autograd.grad(surrogate_loss, actor_params, retain_graph=True)
+        g_sym = torch.autograd.grad(symmetry_loss, actor_params, retain_graph=True)
+        self.last_symmetry_grad_norms = (
+          float(torch.norm(torch.stack([g.norm() for g in g_surr]))),
+          float(torch.norm(torch.stack([g.norm() for g in g_sym]))),
+        )
+
       if actor_frozen:
         loss = self.value_loss_coef * value_loss
       else:
@@ -370,6 +462,8 @@ class MjlabAmpPPO:
           + self.value_loss_coef * value_loss
           - self.entropy_coef * entropy_batch.mean()
         )
+        if symmetry_loss is not None and self.symmetry_coef > 0.0:
+          loss = loss + self.symmetry_coef * symmetry_loss
 
       self.policy_optimizer.zero_grad()
       loss.backward()
@@ -386,8 +480,13 @@ class MjlabAmpPPO:
       mean_old_logp += old_logp.mean().item()
       mean_new_logp += new_logp.mean().item()
       mean_actor_grad_norm += 0.0 if actor_frozen else float(actor_grad_norm)
+      if symmetry_loss is not None:
+        mean_symmetry_loss += symmetry_loss.item()
       num_updates += 1
 
+    self.last_symmetry_loss = (
+      mean_symmetry_loss / max(1, num_updates) if self.mirror is not None else None
+    )
     return (
       mean_value_loss / max(1, num_updates),
       mean_surrogate_loss / max(1, num_updates),

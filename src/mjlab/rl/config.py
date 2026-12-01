@@ -121,6 +121,11 @@ class RslRlAmpAlgorithmCfg(RslRlPpoAlgorithmCfg):
   """Number of finetune updates that train only the critic/value loss."""
   freeze_discriminator: bool = False
   """Whether to keep the AMP discriminator fixed during training."""
+  symmetry_coef: float = 0.0
+  """Weight of the left/right mirror loss on the policy mean (0 = off). See
+  mjlab.rl.symmetry and docs/fall_symmetry.md."""
+  symmetry_data_augmentation: bool = False
+  """Double every PPO minibatch with mirrored samples (rsl_rl-style augmentation; off)."""
 
 
 @dataclass

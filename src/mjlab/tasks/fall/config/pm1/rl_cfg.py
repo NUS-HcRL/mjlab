@@ -118,6 +118,21 @@ def pm1_falling_amp_contact_peak_finetune_runner_cfg() -> RslRlOnPolicyRunnerCfg
   return cfg
 
 
+def pm1_falling_amp_contact_peak_finetune_sym_runner_cfg(
+  symmetry_coef: float = 1.0,
+) -> RslRlOnPolicyRunnerCfg:
+  """Contact-peak finetune (frozen discriminator, same PPO settings) plus the left/right
+  mirror loss on the policy mean (mjlab.rl.symmetry, docs/fall_symmetry.md).
+
+  Also settable from the CLI: --agent.algorithm.symmetry-coef X.
+  """
+  cfg = pm1_falling_amp_contact_peak_finetune_runner_cfg()
+  assert isinstance(cfg.algorithm, RslRlAmpAlgorithmCfg)
+  cfg.algorithm.symmetry_coef = symmetry_coef
+  cfg.algorithm.symmetry_data_augmentation = False
+  return cfg
+
+
 def pm1_falling_amp_refswap_runner_cfg() -> RslRlOnPolicyRunnerCfg:
   """Contact-peak finetune runner for a changed AMP reference set: the discriminator keeps
   training (a frozen one still encodes the old clips); the actor stays frozen for the first
