@@ -109,6 +109,11 @@ def make_env(task, num_envs, record):
     cfg.curriculum.pop("reset_force_pulse", None)
   rb = cfg.events["reset_base"].params
   rb["data_category_probabilities"] = {}
+  # Same contacts, summed per body (global-frame net force) for a contact-count-free metric.
+  import dataclasses
+  base = [s for s in cfg.scene.sensors if s.name == "body_contact_force"][0]
+  cfg.scene.sensors = cfg.scene.sensors + (
+    dataclasses.replace(base, name="body_contact_net", reduce="netforce", fields=("force",), track_air_time=False),)
   env = ManagerBasedRlEnv(cfg=cfg, device="cuda:0")
   env.common_step_counter = 10**9
   return env
@@ -120,9 +125,12 @@ class GpuProbe:
     from mjlab.tasks.fall.mdp.rewards import _get_sensor_body_names
     self.env = env
     self.sensor = env.scene["body_contact_force"]
+    self.net_sensor = env.scene["body_contact_net"]
     names = _get_sensor_body_names(self.sensor)
+    assert names == _get_sensor_body_names(self.net_sensor)
     self.gidx = {g: [names.index(b) for b in bs if b in names] for g, bs in GROUPS.items()}
     self.peak = {g: torch.zeros(env.num_envs, device=env.device) for g in GROUPS}
+    self.peak_net = {g: torch.zeros(env.num_envs, device=env.device) for g in GROUPS}
     m = env.sim.mj_model
     self.robot_bodies = [b for b in range(m.nbody) if m.body(b).name.startswith("robot/")]
     self.robot_body_names = [m.body(b).name[len("robot/"):] for b in self.robot_bodies]
@@ -130,8 +138,13 @@ class GpuProbe:
   def update(self):
     import torch
     f = torch.linalg.vector_norm(self.sensor.data.force, dim=-1)
+    fn = torch.linalg.vector_norm(self.net_sensor.data.force, dim=-1)
     for g, ids in self.gidx.items():
       self.peak[g] = torch.maximum(self.peak[g], f[:, ids].max(dim=-1).values)
+      self.peak_net[g] = torch.maximum(self.peak_net[g], fn[:, ids].max(dim=-1).values)
+
+  def extra(self):
+    return {f"net_{g}": v.cpu().numpy() for g, v in self.peak_net.items()}
 
 
 def gpu_record(a):
@@ -177,7 +190,7 @@ def gpu_record(a):
   os.makedirs(a.dir, exist_ok=True)
   np.savez_compressed(os.path.join(a.dir, "rec.npz"), **rec)
   save_run(os.path.join(a.dir, "a_record.npz"), {g: v.cpu().numpy() for g, v in probe.peak.items()},
-           np.stack(root, 1), np.stack(jpos, 1), np.zeros(a.envs, bool))
+           np.stack(root, 1), np.stack(jpos, 1), np.zeros(a.envs, bool), probe.extra())
   print("saved", a.dir)
 
 
@@ -236,7 +249,7 @@ def gpu_replay(a):
         obs_t = torch.as_tensor(np.stack([join_obs(h) for h in hist]), device=dev, dtype=torch.float32)
   bad = ~np.isfinite(np.stack(root, 1)).all(axis=(1, 2))
   save_run(os.path.join(a.dir, f"{a.name}_{a.mode}.npz"), {g: v.cpu().numpy() for g, v in probe.peak.items()},
-           np.stack(root, 1), np.stack(jpos, 1), bad)
+           np.stack(root, 1), np.stack(jpos, 1), bad, probe.extra())
   print("saved", a.name, a.mode, "nonfinite runs", int(bad.sum()))
 
 
@@ -276,6 +289,7 @@ def _cpu_run(args):
   body2g = {b: g for g, bs in gb.items() for b in bs}
   sens = {g: 0.0 for g in GROUPS}
   norm = {g: 0.0 for g in GROUPS}
+  net = {g: 0.0 for g in GROUPS}
   f6 = np.zeros(6)
   T = actions.shape[0]
   root, jpos = np.zeros((T, 7)), np.zeros((T, NJ))
@@ -300,17 +314,23 @@ def _cpu_run(args):
       if sub == dec - 1:
         qpos_pre, qvel_pre = d.qpos.copy(), d.qvel.copy()
       mj.mj_step(m, d)
+      fsum = {}
       for k in range(d.ncon):
         c = d.contact[k]
         b1, b2 = m.geom_bodyid[c.geom1], m.geom_bodyid[c.geom2]
         if b1 != 0 and b2 != 0:
           continue
-        g = body2g.get(b2 if b1 == 0 else b1)
+        b = b2 if b1 == 0 else b1
+        g = body2g.get(b)
         if g is None:
           continue
         mj.mj_contactForce(m, d, k, f6)
         sens[g] = max(sens[g], float(np.linalg.norm(f6[:3])))
         norm[g] = max(norm[g], max(0.0, float(f6[0])))
+        fsum[b] = fsum.get(b, 0.0) + c.frame.reshape(3, 3).T @ f6[:3]
+      for b, fv in fsum.items():
+        g = body2g[b]
+        net[g] = max(net[g], float(np.linalg.norm(fv)))
     if not np.isfinite(d.qpos).all():
       bad = True
       break
@@ -318,7 +338,7 @@ def _cpu_run(args):
     jpos[t] = d.qpos[7:7 + NJ]
     if mode == "closed":
       push_frame(hist, frame_from_state(d.qpos, d.qvel, default_q, act, qpos_pre, qvel_pre))
-  return i, sens, norm, root, jpos, bad
+  return i, sens, norm, net, root, jpos, bad
 
 
 def cpu_replay(a):
@@ -330,15 +350,17 @@ def cpu_replay(a):
            list(rec["body_names"]), rec["default_q"], rec["scale"], a.mode, dec, 5) for i in range(n)]
   sens = {g: np.zeros(n) for g in GROUPS}
   norm = {g: np.zeros(n) for g in GROUPS}
+  net = {g: np.zeros(n) for g in GROUPS}
   root, jpos, bad = np.zeros((n, T, 7)), np.zeros((n, T, NJ)), np.zeros(n, bool)
   with ProcessPoolExecutor(a.workers, initializer=_cpu_init,
                            initargs=(a.iters, a.ls_iters, a.tol, a.ckpt if a.mode == "closed" else "")) as ex:
-    for i, s, nm, r, j, b in ex.map(_cpu_run, jobs):
+    for i, s, nm, nt, r, j, b in ex.map(_cpu_run, jobs):
       for g in GROUPS:
-        sens[g][i], norm[g][i] = s[g], nm[g]
+        sens[g][i], norm[g][i], net[g][i] = s[g], nm[g], nt[g]
       root[i], jpos[i], bad[i] = r, j, b
   tag = f"b_cpu{'' if a.iters == 100 else f'_it{a.iters}'}_{a.mode}"
-  save_run(os.path.join(a.dir, f"{tag}.npz"), sens, root, jpos, bad, {f"norm_{g}": v for g, v in norm.items()})
+  save_run(os.path.join(a.dir, f"{tag}.npz"), sens, root, jpos, bad,
+           {**{f"norm_{g}": v for g, v in norm.items()}, **{f"net_{g}": v for g, v in net.items()}})
   print("saved", tag, "nonfinite", int(bad.sum()))
 
 
@@ -367,9 +389,14 @@ def report(a):
     ok = ~(x["bad"] | ref["bad"])
     row = {}
     for g in GROUPS:
-      row[g] = agreement(x[f"sens_{g}"][ok], ref[f"sens_{g}"][ok])
-      if f"norm_{g}" in ref:
-        row[g + "_vs_ros2norm"] = agreement(x[f"sens_{g}"][ok], ref[f"norm_{g}"][ok])
+      # maxc: max single-contact |f| (mjlab training sensor) vs the same on the reference
+      row[g + ":maxc"] = agreement(x[f"sens_{g}"][ok], ref[f"sens_{g}"][ok])
+      if f"net_{g}" in x and f"net_{g}" in ref:  # net: |sum of the body's contact forces|
+        row[g + ":net"] = agreement(x[f"net_{g}"][ok], ref[f"net_{g}"][ok])
+      if f"norm_{g}" in ref:  # vs the ros2 acceptance metric (max single-contact normal)
+        row[g + ":maxc/ros2"] = agreement(x[f"sens_{g}"][ok], ref[f"norm_{g}"][ok])
+        if f"net_{g}" in x:
+          row[g + ":net/ros2"] = agreement(x[f"net_{g}"][ok], ref[f"norm_{g}"][ok])
     # trajectories: base height, base xy displacement, joints
     rz, xz = ref["root"][ok, :, 2], x["root"][ok, :, 2]
     dxy = np.linalg.norm((x["root"][ok, :, :2] - x["root"][ok, :1, :2]) - (ref["root"][ok, :, :2] - ref["root"][ok, :1, :2]), axis=-1)
@@ -382,12 +409,12 @@ def report(a):
     )
     out[f[:-4]] = row
     print(f"\n### {f[:-4]}  vs  {ref_name}   (runs {ok.sum()})")
-    print(f"{'group':14s} {'n':>4s} {'corr':>6s} {'med ratio':>9s} {'med X':>7s} {'med ref':>7s}  >=400N both/X/ref")
+    print(f"{'group:metric':24s} {'n':>4s} {'corr':>6s} {'med ratio':>9s} {'med X':>7s} {'med ref':>7s}  >=400N both/X/ref")
     for g in GROUPS:
-      for k in (g, g + "_vs_ros2norm"):
+      for k in (g + ":maxc", g + ":net", g + ":maxc/ros2", g + ":net/ros2"):
         if k in row and "r" in row[k]:
           s = row[k]
-          print(f"{k:14s} {s['n']:4d} {s['r']:6.2f} {s['med_ratio']:9.2f} {s['med_x']:7.0f} {s['med_y']:7.0f}  {s['ge400_both_x_y']}")
+          print(f"{k:24s} {s['n']:4d} {s['r']:6.2f} {s['med_ratio']:9.2f} {s['med_x']:7.0f} {s['med_y']:7.0f}  {s['ge400_both_x_y']}")
     print("traj:", {k: round(v, 3) for k, v in row["traj"].items()})
   with open(os.path.join(a.dir, f"report_vs_{ref_name}.json"), "w") as fh:
     json.dump(out, fh, indent=1)

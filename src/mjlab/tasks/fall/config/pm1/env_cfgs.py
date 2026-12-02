@@ -225,7 +225,11 @@ def pm1_flat_falling_env_cfg(
     ),
     secondary=ContactMatch(mode="body", pattern="terrain"),
     fields=("force", "found"),
-    reduce="maxforce",
+    # ros2_physics: per-body net force. mujoco_warp makes up to 4 contacts per plane-mesh
+    # pair where CPU MuJoCo (the ros2 sim) makes ~1, so the largest single contact reads
+    # ~half of the ros2 per-contact force on mesh links; the net force matches it
+    # (docs/fall_ros2_physics.md).
+    reduce="netforce" if ros2_physics else "maxforce",
     num_slots=1,
     track_air_time=True,
   )
@@ -247,7 +251,7 @@ def pm1_flat_falling_env_cfg(
       ),
       secondary=ContactMatch(mode="body", pattern="terrain"),
       fields=("force", "found"),
-      reduce="maxforce",
+      reduce="netforce" if ros2_physics else "maxforce",
       num_slots=1,
       track_air_time=True,
     )
