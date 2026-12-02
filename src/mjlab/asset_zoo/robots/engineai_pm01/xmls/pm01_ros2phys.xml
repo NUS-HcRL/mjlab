@@ -1,0 +1,11 @@
+<mujoco model="global_model">
+    <!-- PM1 + the engineai ros2 sim's own collision STLs for the knee / elbow-yaw links
+         (used by pm01_8.get_spec_ros2_phys; the default model is pm01.xml). -->
+    <include file="serial_pm_v2.xml"/>
+    <asset>
+        <mesh name="LINK_KNEE_PITCH_L_ROS2" file="assets/LINK_KNEE_PITCH_L_ROS2.STL"/>
+        <mesh name="LINK_KNEE_PITCH_R_ROS2" file="assets/LINK_KNEE_PITCH_R_ROS2.STL"/>
+        <mesh name="LINK_ELBOW_YAW_L_ROS2" file="assets/LINK_ELBOW_YAW_L_ROS2.STL"/>
+        <mesh name="LINK_ELBOW_YAW_R_ROS2" file="assets/LINK_ELBOW_YAW_R_ROS2.STL"/>
+    </asset>
+</mujoco>

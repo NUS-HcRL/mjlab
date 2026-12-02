@@ -302,6 +302,7 @@ def q25_effort_limit_curriculum(
   effort_stages: list[Q25EffortLimitStage],
   action_term_name: str = "joint_pos",
   sync_action_scale: bool = True,
+  ros2_clip: bool = False,
 ) -> dict[str, torch.Tensor]:
   """Apply staged Q25 torque limits and match joint position action scales.
 
@@ -329,7 +330,14 @@ def q25_effort_limit_curriculum(
   env_ids_all = torch.arange(env.num_envs, device=env.device, dtype=torch.int)
   mj = env.sim.mj_model
 
-  for ai in actuator_indices:
+  if ros2_clip:
+    # ros2 physics: the effort stage is the controller's q_des clip torque
+    # (Ros2TorqueClipJointPositionAction); the actuator force range stays at the motor limit.
+    term = env.action_manager.get_term(action_term_name)
+    for ai in actuator_indices:
+      for jname in asset.actuators[ai].joint_names:
+        term.torque_limit[:, term._joint_names.index(jname)] = effort
+  for ai in actuator_indices if not ros2_clip else ():
     actuator = asset.actuators[ai]
     ctrl_ids = actuator.ctrl_ids
     nctrl = int(ctrl_ids.numel())

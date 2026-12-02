@@ -16,6 +16,16 @@ from mjlab.asset_zoo.robots.engineai_pm01.pm01_8 import (
   PM_PAD_ARM_ROBOT_CFG,
   PM_LEG_PAD_GEOMS,
   PM_ARM_PAD_GEOMS,
+  PM_ROS2_ARM_PAD_GEOMS,
+  PM_ROS2_LEG_PAD_GEOMS,
+  PM_ROS2_PHYS_ROBOT_CFG,
+  ROS2_CLIP_TORQUE_Q90,
+  ROS2_KD_ANKLE,
+  ROS2_KD_Q25,
+  ROS2_KD_Q90,
+  ROS2_KP_Q25,
+  ROS2_KP_Q90,
+  ros2_floor_spec_fn,
 )
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs.mdp.actions import JointPositionActionCfg
@@ -113,6 +123,7 @@ def pm1_flat_falling_env_cfg(
   constrained_scenario: int = 0,
   protector_pads: int = 0,
   amp_motion_set: int = 0,
+  ros2_physics: bool = False,
 ) -> ManagerBasedRlEnvCfg:
   """Create PM1 flat terrain fall (joint-state tracking) configuration.
 
@@ -156,6 +167,12 @@ def pm1_flat_falling_env_cfg(
     weight are replaced by ``LagrangianConstraintCost`` (per-constraint multipliers
     updated online from episode violation rates); termination thresholds stay at the
     final scratch values (as in ft12).
+  ros2_physics: simulate like the engineai ros2 acceptance sim (CPU MuJoCo, pm_v2_mesh.xml):
+    timestep 0.002 s x decimation 10 (policy still 50 Hz), Euler, 100 Newton iterations,
+    ros2 mesh collision geometry + contact params + floor, ros2 joint armature /
+    frictionloss / PD gains / motor limits and the controller's 100 Hz q_des torque clip.
+    Pads (``protector_pads``) become the whole ros2 protector links. See
+    docs/fall_ros2_physics.md.
   """
   if scratch_version > 0 and (contact_peak_finetune or scenario_finetune or protective_finetune):
     raise ValueError("scratch_version is a standalone config, not a finetune option")
@@ -170,9 +187,15 @@ def pm1_flat_falling_env_cfg(
     has_state_estimation
   )  # Unused for fall; policy has no motion anchor / base_lin_vel
   cfg = make_fall_env_cfg()
+  if ros2_physics:
+    # Before the sensors below: peak_force_substeps follows cfg.decimation.
+    _apply_ros2_physics_sim(cfg)
+  leg_pad_geoms = PM_ROS2_LEG_PAD_GEOMS if ros2_physics else PM_LEG_PAD_GEOMS
+  arm_pad_geoms = PM_ROS2_ARM_PAD_GEOMS if ros2_physics else PM_ARM_PAD_GEOMS
 
   cfg.scene.entities = {
-    "robot": PM_PROTECTIVE_FINETUNE_ROBOT_CFG if protective_finetune
+    "robot": PM_ROS2_PHYS_ROBOT_CFG if ros2_physics
+    else PM_PROTECTIVE_FINETUNE_ROBOT_CFG if protective_finetune
     else PM_PAD_ARM_ROBOT_CFG if protector_pads >= 2
     else PM_PAD_ROBOT_CFG if protector_pads else PM_ROBOT_CFG
   }
@@ -220,7 +243,7 @@ def pm1_flat_falling_env_cfg(
     pad_contact_cfg = ContactSensorCfg(
       name="pad_contact_force",
       primary=ContactMatch(
-        mode="geom", pattern=PM_LEG_PAD_GEOMS + PM_ARM_PAD_GEOMS, entity="robot"
+        mode="geom", pattern=leg_pad_geoms + arm_pad_geoms, entity="robot"
       ),
       secondary=ContactMatch(mode="body", pattern="terrain"),
       fields=("force", "found"),
@@ -233,8 +256,8 @@ def pm1_flat_falling_env_cfg(
     cfg.scene.sensors = cfg.scene.sensors + (pad_contact_cfg,)
     ltu = cfg.rewards["lower_then_upper_contact"].func
     ltu.sensor_name = "pad_contact_force"
-    ltu.lower_body_names = PM_LEG_PAD_GEOMS
-    ltu.upper_body_names = PM_ARM_PAD_GEOMS
+    ltu.lower_body_names = leg_pad_geoms
+    ltu.upper_body_names = arm_pad_geoms
     if protector_pads >= 3:
       # Keep the old early-contact penalty for torso / hands / shoulder roll (they were in
       # the upper list before): touching the ground before the leg pads (or < 0.15 s
@@ -243,7 +266,7 @@ def pm1_flat_falling_env_cfg(
         func=mdp.EarlyUpperContactPenalty(
           pad_sensor_name="pad_contact_force",
           body_sensor_name="body_contact_force",
-          lower_pad_names=PM_LEG_PAD_GEOMS,
+          lower_pad_names=leg_pad_geoms,
           early_body_names=(
             "LINK_TORSO_YAW", "LINK_ELBOW_END_L", "LINK_ELBOW_END_R",
             "LINK_SHOULDER_ROLL_L", "LINK_SHOULDER_ROLL_R",
@@ -252,6 +275,8 @@ def pm1_flat_falling_env_cfg(
         weight=0.10,
       )
 
+  if ros2_physics:
+    cfg.actions["joint_pos"] = _ros2_joint_pos_action(cfg.actions["joint_pos"])
   joint_pos_action = cfg.actions["joint_pos"]
   assert isinstance(joint_pos_action, JointPositionActionCfg)
   joint_pos_action.scale = PM_ACTION_SCALE
@@ -502,6 +527,8 @@ def pm1_flat_falling_env_cfg(
       ]
     else:
       raise ValueError(f"unknown amp_motion_set {amp_motion_set}")
+  if ros2_physics:
+    _apply_ros2_physics_scene(cfg)
   # PM1 IMU 传感器名与 G1 不同：imu_angular_velocity / imu_link_linear_velocity
   for group in ("policy", "critic"):
     if "base_ang_vel" in cfg.observations[group].terms:
@@ -543,6 +570,65 @@ def pm1_flat_falling_env_cfg(
     cfg.events["reset_base"].params["data_probability"] = 0.0
 
   return cfg
+
+
+# ros2 acceptance-sim physics (``ros2_physics``); values in docs/fall_ros2_physics.md.
+ROS2_TIMESTEP = 0.002
+ROS2_DECIMATION = 10  # 0.002 s x 10 = 0.02 s: the 50 Hz policy of the 0.005 x 4 training env
+ROS2_CLIP_PERIOD_SUBSTEPS = 5  # ros2 controller tick 0.01 s
+
+
+def _apply_ros2_physics_sim(cfg: ManagerBasedRlEnvCfg) -> None:
+  m = cfg.sim.mujoco
+  m.timestep = ROS2_TIMESTEP
+  cfg.decimation = ROS2_DECIMATION
+  # CPU MuJoCo defaults as used by the ros2 sim (only timestep / tolerance set in the XML).
+  m.integrator = "euler"
+  m.cone = "pyramidal"
+  m.solver = "newton"
+  m.impratio = 1.0
+  m.iterations = 100
+  m.ls_iterations = 50
+  m.tolerance = 1e-10
+  m.ls_tolerance = 0.01
+  m.ccd_iterations = 35
+  # Mesh hulls give several contacts per link (condim 6 = 10 pyramid rows each) and every
+  # joint has a frictionloss row; sized from the stability runs (see the doc).
+  cfg.sim.nconmax = 80
+  cfg.sim.njmax = 1200
+
+
+def _ros2_joint_pos_action(base: JointPositionActionCfg):
+  from mjlab.tasks.fall.mdp.ros2_actions import Ros2TorqueClipJointPositionActionCfg
+
+  q90 = r"^J0[0-1]_.*|^J0[3]_.*|^J0[6-7]_.*|^J09_.*"  # hip pitch/roll, knee
+  ankle = r"^J(04|05|10|11)_.*"
+  q25 = r"^J(02|08|12|1[3-9]|2[0-3])_.*"
+  return Ros2TorqueClipJointPositionActionCfg(
+    asset_name=base.asset_name,
+    actuator_names=base.actuator_names,
+    scale=base.scale,
+    use_default_offset=base.use_default_offset,
+    clip_period_substeps=ROS2_CLIP_PERIOD_SUBSTEPS,
+    clip_stiffness={q90: ROS2_KP_Q90, ankle: ROS2_KP_Q25, q25: ROS2_KP_Q25},
+    clip_damping={q90: ROS2_KD_Q90, ankle: ROS2_KD_ANKLE, q25: ROS2_KD_Q25},
+    # Q25 value follows the q25_effort_limit curriculum (final stage 0.7 * 52 = 36.4).
+    clip_torque_limit={q90: ROS2_CLIP_TORQUE_Q90, ankle: float(EFFORT_LIMIT_Q25) * 0.7,
+                       q25: float(EFFORT_LIMIT_Q25) * 0.7},
+  )
+
+
+def _apply_ros2_physics_scene(cfg: ManagerBasedRlEnvCfg) -> None:
+  if cfg.curriculum is not None and "q25_effort_limit" in cfg.curriculum:
+    cfg.curriculum["q25_effort_limit"].params["ros2_clip"] = True
+  prev = cfg.scene.spec_fn
+
+  def spec_fn(spec):
+    if prev is not None:
+      prev(spec)
+    ros2_floor_spec_fn(spec)
+
+  cfg.scene.spec_fn = spec_fn
 
 
 # Env steps per PPO iteration of the AMP runner (num_steps_per_env).

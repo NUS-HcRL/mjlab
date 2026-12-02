@@ -32,8 +32,8 @@ def get_assets(meshdir: str) -> dict[str, bytes]:
   return assets
 
 
-def get_spec() -> mujoco.MjSpec:
-  spec = mujoco.MjSpec.from_file(str(PM_XML))
+def get_spec(xml: Path = PM_XML) -> mujoco.MjSpec:
+  spec = mujoco.MjSpec.from_file(str(xml))
   # Ensure free joint has a valid name to avoid downstream lookups failing.
   try:
     for j in spec.joints:
@@ -560,6 +560,162 @@ def get_spec_pads_arm() -> mujoco.MjSpec:
 
 
 PM_PAD_ARM_ROBOT_CFG = replace(PM_PAD_ROBOT_CFG, spec_fn=get_spec_pads_arm)
+
+##
+# ros2 acceptance-simulator physics (engineai_ros2 src/simulation/<sim>/assets/resource/
+# pm_v2_mesh.xml, collision_model_type "mesh", + sim_manager's runtime solref_6mm preset).
+# See docs/fall_ros2_physics.md. Kinematics / inertias / meshes of the other links are
+# identical to the mjlab model (checked by scripts_eval/ros2phys_compare_models.py).
+##
+
+# ros2 collision-geom defaults (serial_pm_v2_mesh.xml class "collision"); solref_6mm in
+# pm_v2.yaml ([0.0005, 1.0]) rewrites the same value onto elbow/knee/hip-yaw/shoulder-yaw.
+ROS2_CONTACT_FRICTION = (1.0, 0.005, 0.0001)
+ROS2_CONTACT_SOLREF = (0.0005, 1.0)
+ROS2_CONTACT_SOLIMP = (0.9, 0.95, 0.001, 0.5, 2.0)  # + MuJoCo default midpoint / power
+ROS2_FOOT_SOLREF = (0.001, 1.0)
+ROS2_FOOT_SOLIMP = (0.93, 0.97, 0.001, 0.5, 2.0)
+ROS2_FOOT_MARGIN = 0.0015
+# Floor (environment/ground.xml): plane, condim 3, friction 1 (MuJoCo defaults otherwise),
+# conaffinity 15 so that the base (contype 4) and hip-pitch (contype 8) groups touch it.
+ROS2_FLOOR_CONAFFINITY = 15
+
+# Bodies whose collision geom is the link's STL (convex hull), with (contype, conaffinity).
+# BASE is group 4 and HIP_PITCH group 8: they only touch the floor (and, for the hips, each
+# other); every other link is group 1 (collides with the floor and with non-adjacent links).
+# ANKLE_PITCH has contype 0, ANKLE_ROLL no collision geom (feet are boxes on LINK_FOOT_*).
+PM_ROS2_PHYS_MESH_BODIES: dict[str, tuple[int, int]] = {
+  "LINK_BASE": (4, 4),
+  "LINK_HIP_PITCH_L": (8, 8), "LINK_HIP_PITCH_R": (8, 8),
+  **{f"LINK_{n}_{s}": (1, 1) for s in ("L", "R") for n in (
+    "HIP_ROLL", "HIP_YAW", "KNEE_PITCH", "SHOULDER_PITCH", "SHOULDER_ROLL", "SHOULDER_YAW",
+    "ELBOW_PITCH", "ELBOW_YAW")},
+  "LINK_TORSO_YAW": (1, 1),
+  "LINK_HEAD_YAW": (1, 1),
+}
+# ros2 uses different (lower-resolution) STLs than mjlab for these collision meshes; the
+# ros2 files are copied to xmls/assets/<name>_ROS2.STL.
+PM_ROS2_PHYS_OWN_MESHES: tuple[str, ...] = (
+  "LINK_KNEE_PITCH_L", "LINK_KNEE_PITCH_R", "LINK_ELBOW_YAW_L", "LINK_ELBOW_YAW_R",
+)
+# Primitive collision geoms of the ros2 mesh model: (body, mjlab geom name, type, size, pos, quat).
+_ROS2_TOE_QUAT = (0.9741537, 0.0, -0.2258863, 0.0)
+PM_ROS2_PHYS_PRIMITIVES: tuple[tuple, ...] = tuple(
+  (f"LINK_FOOT_{s}", f"collision_{side}_foot", "box", (0.102292353, 0.053555, 0.01),
+   (0.0170, sy * 0.00166, -0.03631), (1.0, 0.0, 0.0, 0.0))
+  for s, side, sy in (("L", "left", 1.0), ("R", "right", -1.0))
+) + tuple(
+  (f"LINK_FOOT_{s}", f"collision_{side}_foot_toe", "box", (0.028, 0.047805, 0.01),
+   (0.139, 0.0, -0.0235), _ROS2_TOE_QUAT)
+  for s, side in (("L", "left"), ("R", "right"))
+) + tuple(
+  (f"LINK_ELBOW_END_{s}", f"collision_{side}_elbow_end", "sphere", (0.045, 0.0, 0.0),
+   (0.03, sy * -0.02, -0.14), (1.0, 0.0, 0.0, 0.0))
+  for s, side, sy in (("L", "left", 1.0), ("R", "right", -1.0))
+)
+
+
+def ros2_mesh_geom_name(body: str) -> str:
+  return f"collision_mesh_{body}"
+
+
+# Protector pads on the ros2 mesh model: the links listed as protected in the ros2 sim
+# (pm_v2.yaml protection.protected_links / link_thickness_mm) are whole meshes, so the
+# pads are whole links: leg = hip pitch / roll / yaw (thigh) + knee (shin), arm = shoulder
+# yaw (upper arm) + elbow pitch. (The mjlab Pads3 split thigh/shin primitives cannot be
+# reproduced on a convex hull.)
+PM_ROS2_LEG_PAD_GEOMS: tuple[str, ...] = tuple(
+  ros2_mesh_geom_name(f"LINK_{n}_{s}") for s in ("L", "R")
+  for n in ("HIP_YAW", "KNEE_PITCH", "HIP_PITCH", "HIP_ROLL")
+)
+PM_ROS2_ARM_PAD_GEOMS: tuple[str, ...] = tuple(
+  ros2_mesh_geom_name(f"LINK_{n}_{s}") for s in ("L", "R")
+  for n in ("SHOULDER_YAW", "ELBOW_PITCH")
+)
+
+
+def get_spec_ros2_phys() -> mujoco.MjSpec:
+  """mjlab PM1 spec with exactly the ros2 mesh-model collision geoms and contact params."""
+  # pm01.xml + the *_ROS2 meshes (meshes added with spec.add_mesh are not found after the
+  # scene attaches the entity, so they are declared in XML).
+  spec = get_spec(PM_XML.parent / "pm01_ros2phys.xml")
+  for g in list(spec.geoms):
+    if g.contype != 0 or g.conaffinity != 0 or g.name.startswith("collision_"):
+      spec.delete(g)
+  common = dict(group=3, condim=6, friction=ROS2_CONTACT_FRICTION, solmix=1.0, priority=0)
+  for b, (ct, ca) in PM_ROS2_PHYS_MESH_BODIES.items():
+    spec.body(b).add_geom(
+      name=ros2_mesh_geom_name(b), type=mujoco.mjtGeom.mjGEOM_MESH,
+      meshname=f"{b}_ROS2" if b in PM_ROS2_PHYS_OWN_MESHES else b,
+      contype=ct, conaffinity=ca, solref=ROS2_CONTACT_SOLREF, solimp=ROS2_CONTACT_SOLIMP,
+      margin=0.0, **common,
+    )
+  for body, name, typ, size, pos, quat in PM_ROS2_PHYS_PRIMITIVES:
+    foot = typ == "box"
+    spec.body(body).add_geom(
+      name=name,
+      type=mujoco.mjtGeom.mjGEOM_BOX if foot else mujoco.mjtGeom.mjGEOM_SPHERE,
+      size=size, pos=pos, quat=quat, contype=1, conaffinity=1,
+      solref=ROS2_FOOT_SOLREF if foot else ROS2_CONTACT_SOLREF,
+      solimp=ROS2_FOOT_SOLIMP if foot else ROS2_CONTACT_SOLIMP,
+      margin=ROS2_FOOT_MARGIN if foot else 0.0, **common,
+    )
+  return spec
+
+
+def ros2_floor_spec_fn(spec: mujoco.MjSpec) -> None:
+  """Scene ``spec_fn`` part: floor plane contact params as in the ros2 ground.xml (trip
+  steps on the terrain body keep MuJoCo defaults, contype/conaffinity 1, as the ros2
+  pm_v2_mesh_trip_*.xml box does)."""
+  for g in spec.body("terrain").geoms:
+    g.condim = 3
+    g.friction = ROS2_CONTACT_FRICTION
+    g.solref = (0.02, 1.0)
+    g.solimp = (0.9, 0.95, 0.001, 0.5, 2.0)
+    g.margin = 0.0
+    g.priority = 0
+    g.contype = 1
+    g.conaffinity = ROS2_FLOOR_CONAFFINITY if g.type == mujoco.mjtGeom.mjGEOM_PLANE else 1
+
+
+# ros2 actuation (serial_pm_v2_mesh.xml + interface_example rl_basic_param_AMP.yaml):
+# the sim applies tau = kp (q_des - q) - kd qd every 2 ms (motor ctrlrange 164 / 61 N m),
+# joints have armature 0.045325 (Q90) / 0.039175 (Q25), damping 0.6, frictionloss 0.8.
+# The controller (100 Hz) clips q_des so that |tau| <= 131.2 / 36.4 at its tick
+# (ApplyTorqueLimits); that clip is the ``Ros2TorqueClipJointPositionAction`` in the fall
+# task, the 164 / 61 limits are the actuator force ranges here.
+ROS2_KP_Q90, ROS2_KP_Q25 = 178.8, 26.5
+ROS2_KD_Q90, ROS2_KD_Q25, ROS2_KD_ANKLE = 11.4, 1.7, 0.5
+ROS2_ARMATURE_Q90, ROS2_ARMATURE_Q25 = 0.045325, 0.039175
+ROS2_FRICTIONLOSS = 0.8
+ROS2_SIM_TORQUE_Q90, ROS2_SIM_TORQUE_Q25 = 164.0, 61.0
+ROS2_CLIP_TORQUE_Q90 = 131.2  # rl_basic_param_AMP.yaml max_torque_joint (Q25: 0.7 * 52 = 36.4)
+
+
+def _ros2_actuator(a: BuiltinPositionActuatorCfg) -> BuiltinPositionActuatorCfg:
+  q90 = a.effort_limit is not None and a.effort_limit > 100.0
+  ankle = a is PM_ACTUATOR_ANKLES
+  return replace(
+    a,
+    stiffness=ROS2_KP_Q90 if q90 else ROS2_KP_Q25,
+    damping=ROS2_KD_Q90 if q90 else (ROS2_KD_ANKLE if ankle else ROS2_KD_Q25),
+    effort_limit=ROS2_SIM_TORQUE_Q90 if q90 else ROS2_SIM_TORQUE_Q25,
+    armature=ROS2_ARMATURE_Q90 if q90 else ROS2_ARMATURE_Q25,
+    frictionloss=ROS2_FRICTIONLOSS,
+  )
+
+
+# Same actuator group order as PM_ARTICULATION (PM_Q25_ACTUATOR_INDICES stay valid).
+PM_ROS2_ARTICULATION = replace(
+  PM_ARTICULATION, actuators=tuple(_ros2_actuator(a) for a in PM_ARTICULATION.actuators)
+)
+
+PM_ROS2_PHYS_ROBOT_CFG = EntityCfg(
+  init_state=PM_HOME_KEYFRAME,
+  collisions=(),
+  spec_fn=get_spec_ros2_phys,
+  articulation=PM_ROS2_ARTICULATION,
+)
 
 PM_ACTION_SCALE: dict[str, float] = {}
 for a in PM_ARTICULATION.actuators:

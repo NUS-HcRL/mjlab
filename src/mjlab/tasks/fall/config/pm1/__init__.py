@@ -563,6 +563,31 @@ register_mjlab_task(
   runner_cls=MjlabAmpOnPolicyRunner,
 )
 
+# Pads3 (ft12pads3 setup) simulated with the ros2 acceptance-sim physics: dt 0.002 x 10,
+# ros2 mesh collision model / contact params / actuation (docs/fall_ros2_physics.md).
+register_mjlab_task(
+  task_id="Mjlab-Falling-Flat-PM1-AMP-Contact-Peak-Finetune-Scenario-8-Pads3-Ros2Phys",
+  env_cfg=pm1_flat_falling_env_cfg(
+    contact_peak_finetune=True,
+    contact_peak_elbow_end_term_force=200.0,
+    scenario_finetune=True,
+    scenario_version=8,
+    protector_pads=3,
+    ros2_physics=True,
+  ),
+  play_env_cfg=pm1_flat_falling_env_cfg(
+    play=True,
+    contact_peak_finetune=True,
+    contact_peak_elbow_end_term_force=200.0,
+    scenario_finetune=True,
+    scenario_version=8,
+    protector_pads=3,
+    ros2_physics=True,
+  ),
+  rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
+  runner_cls=MjlabAmpOnPolicyRunner,
+)
+
 # Pads3 with the revised AMP references (the hand-tuned clip of every direction, hands lifted,
 # limits clipped) and a training discriminator.
 register_mjlab_task(
