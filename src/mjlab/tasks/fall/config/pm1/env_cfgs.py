@@ -597,9 +597,10 @@ def _apply_ros2_physics_sim(cfg: ManagerBasedRlEnvCfg) -> None:
   m.ls_tolerance = 0.01
   m.ccd_iterations = 35
   # Mesh hulls give several contacts per link (condim 6 = 10 pyramid rows each) and every
-  # joint has a frictionloss row; sized from the stability runs (see the doc).
-  cfg.sim.nconmax = 80
-  cfg.sim.njmax = 1200
+  # joint has a frictionloss row; sized from the stability runs (<= 8 contacts / world on
+  # average, <= 276 constraint rows per world seen; see the doc).
+  cfg.sim.nconmax = 40
+  cfg.sim.njmax = 500
 
 
 def _ros2_joint_pos_action(base: JointPositionActionCfg):
@@ -623,6 +624,9 @@ def _ros2_joint_pos_action(base: JointPositionActionCfg):
 
 
 def _apply_ros2_physics_scene(cfg: ManagerBasedRlEnvCfg) -> None:
+  # The net-force sensor reads real ros2-like impacts of the pads above 20 kN (CPU ros2:
+  # shoulder-yaw median 8 kN); keep the blow-up guard for actual blow-ups only.
+  cfg.terminations["invalid_physics_state"].params["max_contact_force"] = 50_000.0
   if cfg.curriculum is not None and "q25_effort_limit" in cfg.curriculum:
     cfg.curriculum["q25_effort_limit"].params["ros2_clip"] = True
   prev = cfg.scene.spec_fn
