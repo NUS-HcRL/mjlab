@@ -18,7 +18,7 @@ def main():
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument('--num-envs', type=int, default=6144)
   parser.add_argument('--base-iterations', type=int, default=40_000)
-  parser.add_argument('--pad-iterations', type=int, default=40_000)
+  parser.add_argument('--pad-iterations', type=int, default=10_000)
   parser.add_argument('--logger', choices=('wandb', 'tensorboard'), default='wandb')
   args = parser.parse_args()
   root = Path(__file__).resolve().parents[1]

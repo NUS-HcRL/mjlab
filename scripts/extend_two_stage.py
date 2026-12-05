@@ -19,7 +19,7 @@ import time
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument('--pipeline-status', type=Path, required=True)
-  parser.add_argument('--total-pad-iterations', type=int, default=40_000)
+  parser.add_argument('--total-pad-iterations', type=int, default=10_000)
   parser.add_argument('--poll-seconds', type=float, default=30)
   parser.add_argument('--plan-only', action='store_true')
   args = parser.parse_args()

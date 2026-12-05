@@ -88,7 +88,7 @@ def two_stage_runner_cfg(stage: int):
     cfg.save_interval = 1000
   elif stage == 2:
     cfg = pm1_falling_amp_refswap_runner_cfg()
-    cfg.max_iterations = 40_000
+    cfg.max_iterations = 10_000
     cfg.save_interval = 500
     # Same references and trained discriminator: no adaptation freeze is needed.
     cfg.algorithm.actor_freeze_iterations = 0
