@@ -3,6 +3,7 @@ from mjlab.tasks.fall.rl import FallOnPolicyRunner
 from mjlab.rl.mj_amp_runner import MjlabAmpOnPolicyRunner
 
 from .env_cfgs import pm1_flat_falling_env_cfg
+from .two_stage import two_stage_env_cfg, two_stage_runner_cfg
 from .rl_cfg import (
   pm1_falling_amp_contact_peak_finetune_runner_cfg,
   pm1_falling_amp_contact_peak_finetune_sym_runner_cfg,
@@ -31,6 +32,15 @@ try:
     setattr(_rsl_utils, "store_code_state", _store_code_state_noop)
 except ImportError:
   pass
+
+for _stage in (1, 2):
+  register_mjlab_task(
+    task_id=f"Mjlab-Falling-Flat-PM1-AMP-TwoStage-{_stage}",
+    env_cfg=two_stage_env_cfg(_stage),
+    play_env_cfg=two_stage_env_cfg(_stage, play=True),
+    rl_cfg=two_stage_runner_cfg(_stage),
+    runner_cls=MjlabAmpOnPolicyRunner,
+  )
 
 register_mjlab_task(
   task_id="Mjlab-Falling-Flat-PM1",
