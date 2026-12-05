@@ -216,6 +216,17 @@ class MjlabAmpOnPolicyRunner:
       elif self.logger_type == "wandb":
         from amp_rsl_rl.utils.wandb_utils import WandbSummaryWriter
 
+        if str(self.cfg.get("experiment_name", "")).startswith("pm1_falling_amp_two_stage_"):
+          explicit_name = self.cfg["run_name"]
+
+          class NamedStageWriter(WandbSummaryWriter):
+            def update_run_name_with_sequence(self, prefix: str) -> None:
+              if wandb.run is not None:
+                wandb.run.name = explicit_name
+
+          # The upstream writer also scans history inside its constructor.
+          WandbSummaryWriter = NamedStageWriter
+
         def update_run_name_with_sequence(prefix: str) -> None:
           if wandb.run is None:
             return
