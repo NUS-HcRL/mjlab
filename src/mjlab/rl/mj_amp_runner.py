@@ -219,6 +219,11 @@ class MjlabAmpOnPolicyRunner:
         def update_run_name_with_sequence(prefix: str) -> None:
           if wandb.run is None:
             return
+          # These jobs already have a unique stage/run identifier. Listing every
+          # historical W&B run here otherwise delays GPU training at startup.
+          if str(self.cfg.get("experiment_name", "")).startswith("pm1_falling_amp_two_stage_"):
+            wandb.run.name = self.cfg["run_name"]
+            return
           project = wandb.run.project
           entity = wandb.run.entity
           api = wandb.Api()
