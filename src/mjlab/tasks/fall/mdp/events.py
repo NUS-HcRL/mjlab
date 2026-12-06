@@ -1677,6 +1677,7 @@ def apply_external_force_torque_axiswise(
   force_axis_range: dict[str, tuple[float, float]],
   torque_axis_range: dict[str, tuple[float, float]],
   asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+  force_direction_choices_xy: tuple[tuple[float, float], ...] | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor] | None:
   """Apply external wrench with per-axis ranges in world frame.
 
@@ -1706,6 +1707,15 @@ def apply_external_force_torque_axiswise(
   forces = sample_uniform(
     force_ranges[:, 0], force_ranges[:, 1], size=size, device=env.device
   )
+  if force_direction_choices_xy is not None:
+    choices = torch.tensor(force_direction_choices_xy, device=env.device, dtype=forces.dtype)
+    if choices.ndim != 2 or choices.shape[1] != 2 or choices.shape[0] == 0:
+      raise ValueError("force_direction_choices_xy must contain nonzero XY vectors")
+    lengths = choices.norm(dim=-1, keepdim=True)
+    if not torch.isfinite(choices).all() or (lengths <= 0).any():
+      raise ValueError("force_direction_choices_xy must contain finite nonzero XY vectors")
+    directions = (choices / lengths)[torch.randint(len(choices), (len(env_ids),), device=env.device)]
+    forces[:, :, :2] = directions[:, None, :] * forces[:, :, :2].norm(dim=-1, keepdim=True)
   torques = sample_uniform(
     torque_ranges[:, 0], torque_ranges[:, 1], size=size, device=env.device
   )
@@ -1814,6 +1824,7 @@ def apply_external_force_torque_axiswise_pulse(
   cooldown_steps: int = 0,
   preserve_data_reset_states: bool = True,
   asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+  force_direction_choices_xy: tuple[tuple[float, float], ...] | None = None,
 ) -> None:
   """Single-event external wrench pulse manager (interval mode).
 
@@ -1957,6 +1968,7 @@ def apply_external_force_torque_axiswise_pulse(
           force_axis_range=force_axis_range,
           torque_axis_range=torque_axis_range,
           asset_cfg=asset_cfg,
+          force_direction_choices_xy=force_direction_choices_xy,
         )
         if isinstance(sampler, FallAdaptiveResetSampler) and applied is not None:
           force_w, torque_w = applied
