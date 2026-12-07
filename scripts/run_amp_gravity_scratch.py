@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 
 import numpy as np
 
@@ -43,6 +44,8 @@ def main():
   parser.add_argument('--output', type=Path, required=True)
   parser.add_argument('--num-envs', type=int, default=6144)
   parser.add_argument('--prepare-only', action='store_true')
+  parser.add_argument('--q25-fraction', type=float, choices=(.5,.8), default=.5)
+  parser.add_argument('--wait-for-status', type=Path)
   args = parser.parse_args()
   root = Path(__file__).resolve().parents[1]; os.chdir(root)
   out = args.output.resolve(); out.mkdir(parents=True, exist_ok=True)
@@ -54,22 +57,44 @@ def main():
   if status.exists(): raise RuntimeError('An existing training manifest must not be overwritten')
   name = 'gravity_scratch_20261207_seed42'
   experiment = root/'logs/rsl_rl/pm1_falling_amp_two_stage_gravity_scratch'
-  state = dict(status='starting', tag='gravityscratch_20261207', run_name=name,
+  tag = 'gravityscratch_20261207'
+  if args.q25_fraction == .8:
+    name += '_q80'
+    experiment = experiment.with_name(experiment.name+'_q80')
+    tag += '_q80'
+  state = dict(status='starting', tag=tag, run_name=name,
                experiment=str(experiment), initialization='random', source_checkpoint=None,
                num_envs=args.num_envs, iterations=40000, start_iteration=0, final_iteration=39999,
                seed=42, reference_manifest=str(out/'experts/manifest.json'),
                settings={'base_iterations': 40000},
+               q25_effort_ratio=args.q25_fraction, q25_limit_nm=52.*args.q25_fraction,
+               q25_action_scale_fraction=.5,
                git_commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip())
   def record(**updates):
     state.update(updates, updated_at=datetime.now().astimezone().isoformat())
     temp=status.with_suffix('.tmp'); temp.write_text(json.dumps(state,indent=2)+'\n');temp.replace(status)
     print(json.dumps(state),flush=True)
   command=[sys.executable,str(root/'scripts/train_amp_gravity_scratch.py'),
-           '--reference-dir',str(out/'experts'),'--env.scene.num-envs',str(args.num_envs),
+           '--reference-dir',str(out/'experts'),'--q25-fraction',str(args.q25_fraction),
+           '--env.scene.num-envs',str(args.num_envs),
            '--agent.max-iterations','40000','--agent.logger','wandb',
            '--agent.run-name',name,'--agent.resume','False']
-  record(status='running', command=command, log=str(out/'train.log'))
+  record(status='waiting_for_comparison_run' if args.wait_for_status else 'starting',
+         command=command, log=str(out/'train.log'),
+         wait_for_status=str(args.wait_for_status) if args.wait_for_status else None)
   try:
+    if args.wait_for_status:
+      while True:
+        previous=json.loads(args.wait_for_status.read_text())
+        if previous['status']=='complete': break
+        if previous['status']=='failed': raise RuntimeError('The 50% comparison run failed; inspect it before proceeding')
+        time.sleep(30)
+      record(status='waiting_for_gpu')
+      while True:
+        free=subprocess.check_output(['nvidia-smi','--query-gpu=memory.free','--format=csv,noheader,nounits'],text=True)
+        if float(free.splitlines()[0].strip())>=27000: break
+        time.sleep(30)
+    record(status='running')
     with (out/'train.log').open('w') as log:
       subprocess.run(command,stdout=log,stderr=subprocess.STDOUT,check=True)
     runs=list(experiment.glob('*_'+name))

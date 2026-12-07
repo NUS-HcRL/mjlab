@@ -10,6 +10,7 @@ import sys
 def main():
   parser = argparse.ArgumentParser()
   parser.add_argument('--reference-dir', type=Path, required=True)
+  parser.add_argument('--q25-fraction', type=float, choices=(.5,.8), default=.5)
   args, remaining = parser.parse_known_args()
   manifest = json.loads((args.reference_dir / 'manifest.json').read_text())
   for item in manifest['files']:
@@ -21,10 +22,10 @@ def main():
   from mjlab.tasks.fall.config.pm1.gravity_scratch import gravity_scratch_env_cfg, gravity_scratch_runner_cfg
   from mjlab.rl.gravity_scratch_runner import GravityScratchRunner
   from mjlab.scripts.train import main as train_main
-  cfg = gravity_scratch_env_cfg(args.reference_dir)
+  cfg = gravity_scratch_env_cfg(args.reference_dir, args.q25_fraction)
   task = 'Mjlab-Falling-Flat-PM1-AMP-Gravity-Scratch'
   register_mjlab_task(task_id=task, env_cfg=cfg, play_env_cfg=cfg,
-                      rl_cfg=gravity_scratch_runner_cfg(), runner_cls=GravityScratchRunner)
+                      rl_cfg=gravity_scratch_runner_cfg(args.q25_fraction), runner_cls=GravityScratchRunner)
   sys.argv = [sys.argv[0], task, *remaining]
   train_main()
 
