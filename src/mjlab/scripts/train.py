@@ -389,7 +389,8 @@ def run_train(task_id: str, cfg: TrainConfig, log_dir: Path) -> None:
     setattr(_runner_mod, "mjlab", _mjlab)
   if isinstance(alg_class_name, str) and "amp_rsl_rl" in alg_class_name:
     _ensure_amp_wandb_compat()
-    use_mjlab_amp_runner = getattr(runner_cls, "__name__", "") == "MjlabAmpOnPolicyRunner"
+    from mjlab.rl.mj_amp_runner import MjlabAmpOnPolicyRunner
+    use_mjlab_amp_runner = issubclass(runner_cls, MjlabAmpOnPolicyRunner)
     # Our custom AMP implementation keeps amp-rsl-rl-compatible config shape,
     # but swaps in an optimized algorithm while still relying on env AMP obs.
     agent_cfg["algorithm"] = {
