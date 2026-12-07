@@ -25,16 +25,26 @@ continuation, not yet a validated replacement for the eight-direction policy.
 
 ## Reference playback
 
+**Correction, 2026-12-07:** the original PD playback results in
+`logs/front_specialist/20261206/reference_tracking/` are invalidated. The script
+mistook actuator-group indices for compiled control indices and omitted the
+reference-joint-to-control permutation. The actual training curriculum resolves
+`Entity.actuators[group].ctrl_ids`; PPO training and its acceptance results do
+not use this diagnostic script and are unaffected. `INVALIDATED.json` preserves
+the reason beside the old data. The corrected index-version-2 results are in
+`logs/q25_comparison/20261207/`.
+
 `scripts_eval/front_reference_tracking.py` runs native CPU MuJoCo with the compiled
 training model and 26 Nm Q25 limits. The free root receives its recorded initial
 pose/velocity, then moves freely; only joint position PD targets follow the clip.
 Both source folders are tested, with starts at the beginning, a 5 cm root-height
 drop, and a 20 cm drop. There is one second of final-pose holding.
 
-The handlift cases show average joint RMSE about 14.7–19.2 degrees, with Q25
-saturation occupying about 8–18% of joint-time samples. Several runs produce hand,
-head, or torso peaks over 400 N. A low-force run may fail to follow the reference
-root path; low force alone is not counted as successful execution.
+The corrected handlift cases show average joint RMSE about 5.6–7.9 degrees.
+The matched 26/41.6 Nm cases are identical, with no sampled Q25 saturation.
+One of the nine handlift starting-phase cases has a fragile-body peak above
+400 N. These are free-base PD playback cases without an external push, not
+learned-policy success rates. Low force alone is not successful tracking.
 
 These observations show that geometric clearance does not guarantee dynamic
 tracking. Failure of this simple PD playback does not prove that the reference is
