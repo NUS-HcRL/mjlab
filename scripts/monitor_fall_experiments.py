@@ -45,7 +45,7 @@ def inspect(name, manifest, unit, log, run_id, previous):
     result['alert'] = 'manifest says running but service is not active'
   elif result['status'] == 'running' and result.get('log_age_seconds', 0) > 1200:
     result['alert'] = 'training log has not advanced for over 20 minutes'
-  elif result['status'] == 'failed' or result.get('log_error_detected'):
+  elif result['status'] in ('failed', 'complete_with_errors') or result.get('log_error_detected'):
     result['alert'] = 'failure or traceback detected'
   # Refresh active runs; a completed run needs only one successful final refresh.
   result['wandb_run_id'] = run_id
@@ -102,6 +102,7 @@ def main():
   evaluations = list((ROOT / 'logs/front_specialist/20261206/evaluation').glob('iter_*/status.json'))
   for trial in registered.get('trials', []):
     evaluations.extend((ROOT / trial['manifest']).parent.glob('evaluation/iter_*/status.json'))
+    evaluations.extend((ROOT / trial['manifest']).parent.glob('evaluation/iter_*/eval_stage1_scaled10/status.json'))
   for path in sorted(evaluations):
     state = read(path)
     item = {'status': state.get('status'), 'video_status': state.get('video_status')}
