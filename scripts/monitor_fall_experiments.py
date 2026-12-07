@@ -25,6 +25,8 @@ def inspect(name, manifest, unit, log, run_id, previous):
   result['service'] = subprocess.run(['systemctl', '--user', 'is-active', unit],
                                    capture_output=True, text=True).stdout.strip()
   logfile = ROOT / log
+  if run_id == 'auto' and not logfile.exists():
+    run_id = previous.get('wandb_run_id')
   if logfile.exists():
     with logfile.open('rb') as stream:
       head = stream.read(64000).decode(errors='replace')

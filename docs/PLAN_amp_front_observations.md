@@ -1,6 +1,6 @@
 # 前摔 AMP 输入对照计划
 
-日期：2026-12-07。状态：计划已制定，以下新对照尚未开训。
+日期：2026-12-07。状态：A0/A1已开训；A2等待两组正式验收完整结束。
 
 ## 目标与已知结果
 
@@ -130,3 +130,34 @@ LSGAN有界风格reward、判别器正则及采样比例属于后续独立研究
 - [AMP特征与有界reward](https://github.com/Renforce-Dynamics/trackerlab-supermimic/blob/main/source/trackerLab/trackerLab/algorithms/supermimic/amp_style.py)
 - [十帧命令任务配置及训练入口](https://github.com/Renforce-Dynamics/trackerlab-supermimic/blob/main/scripts/rls/supermimic/train_terrain.py)
 - [原专项设计](front_specialist_diagnostic.md)
+
+## 2026-12-07 执行记录
+
+- 数据预检通过。原始 `_3` 速度采用后向差分，而非中心差分；Front关节
+  后向差分RMSE约1.4e-7 rad/s，根部世界线/角速度RMSE约3–4e-8。
+  因此此前中心差分最大差9.72 rad/s不是速度损坏的证据。
+  Handlift左右前的微小限位修正造成约0.004 rad/s的约定偏差，已明确记录。
+- 全身FK位置与存储位置最大偏差约6e-8m，关节顺序和wxyz约定通过检查。
+  原文件不改；三段参考按原字节复制并冻结，记录SHA256。
+  运行时仍按物理时间重采样到50Hz，保留源速度单位；不同时间间隔的差分
+  与插值后的记录速度不要求逐点完全相等。
+- 所有新组共同排除terminal和历史不足的AMP replay样本，并屏蔽这些时刻
+  的style reward。两组都执行同一规则，旧专项不作为匹配控制组。
+- A1短历史、A2长历史的64环境2轮真实训练冒烟通过；8项直接调用的
+  checkpoint、方向、历史边界和安全不变量测试通过。无pytest环境，未声称pytest。
+- 新检查点从40000开始，1000轮结束为40999。初始化回执验证actor/critic
+  与归一化逐项完全匹配base39999，判别器保持全新初始化；优化器不恢复。
+- A0/A1各768环境、30步/轮、1000轮、种子42，均为23,040,000新增环境步。
+  两组并行；验收串行占用ROS2测试副本，避免实例相互干扰。
+- 初筛推力延迟固定4秒，三个前向方向×站立/走路×5次。历史base采用随机
+  延迟，只作背景参考；主要比较本轮匹配条件下的A0/A1/A2。
+- A2已排队：等待A0/A1训练和验收均完成、30次记录齐全且无缺失/受推前失效，
+  再从同一base独立跑1000轮并同条件验收。这不是默认续训到3000/6000。
+- 目录：`logs/front_observations/20261207/`；数据预检与冻结文件在`experts/`，
+  各组训练和验收在`A0/`、`A1/`、`A2/`。A0/A1比较将保存为
+  `comparison_A0_A1.json`；A2队列状态为`history_queue.json`。
+- A0/A1 W&B：`1205492990-nus/mjlab/2riw7yfy`、
+  `1205492990-nus/mjlab/vzavbs3q`。现有10分钟巡检已动态登记新任务。
+- 单元：`mjlab-frontobs-A0-20261207.service`、`mjlab-frontobs-A1-20261207.service`，
+  对应`-eval-`验收服务，以及`mjlab-frontobs-history-queue-20261207.service`。
+- 原护具第二阶段累计10k已于2026-12-07 00:58完成；保留结果，不据此声称已通过验收。
