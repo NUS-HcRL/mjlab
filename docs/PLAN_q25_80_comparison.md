@@ -4,15 +4,18 @@
 
 ## Full training
 
-The existing gravity-AMP 50% run continues. The 80% run is queued behind it:
-one 32GB GPU cannot hold two matching 6144-environment jobs (the live 50% job
-uses about25GB). The queued job also waits for at least27000MiB free GPU memory.
-It does not replace the control with a smaller environment/budget run.
+Update: the user requested prioritizing80% immediately. The50% run has been
+stopped, preserving its latest saved `model_11000.pt`, configs, logs and completed
+5000/10000acceptance data. The80% run is now training from random initialization;
+it does not load that50% checkpoint. One32GB GPU cannot hold both6144-env jobs.
+The previous queued manifest is preserved as`queued_before_priority_switch.json`.
 
 Both runs start from random initialization, seed42, with6144environments,
 30steps/iteration and40000iterations, eight maximum-numbered handlift experts,
 full Scenario-8, original first-stage rewards/curricula, gravity in AMP and the
 same short history. Q90 remains131.2Nm.
+The50%40000-iteration target was not completed. Comparisons at5000/10000have
+matching budgets; there is no completed40000-iteration50%gravity control.
 
 The isolated change is Q25 maximum torque:26Nm versus41.6Nm. Q25 position-command
 scales remain the same as the50% arm (0.24574167675852352); Q90 scales remain
@@ -38,6 +41,12 @@ Paths:
 - Training service: `mjlab-gravity-scratch-q80-20261207.service`.
 - Evaluation service: `mjlab-gravity-scratch-q80-eval-20261207.service`.
 - Both are registered in the existing10-minute monitor.
+- Before the first80% update, saved initialization hashes match the50% actor,
+  critic, normalization and discriminator exactly. This verifies matching random
+  initialization; it is not a warm start from the trained50% policy.
+- The queued evaluator was restarted after a brief manifest rename exposed an
+  overly broad missing-file timer. The timeout now counts only actual missing
+  time, not all time spent waiting for a future checkpoint. Training was unaffected.
 
 ## Corrected fast dynamics comparison
 
