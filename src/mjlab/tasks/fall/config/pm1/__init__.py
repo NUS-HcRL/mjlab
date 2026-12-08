@@ -42,6 +42,20 @@ for _stage in (1, 2):
     runner_cls=MjlabAmpOnPolicyRunner,
   )
 
+def _two_stage_q100to70_runner_cfg():
+  cfg = two_stage_runner_cfg(1)
+  cfg.experiment_name = "pm1_falling_amp_two_stage_s1_q100to70"
+  return cfg
+
+
+register_mjlab_task(
+  task_id="Mjlab-Falling-Flat-PM1-AMP-TwoStage-1-Q100to70",
+  env_cfg=two_stage_env_cfg(1, q25_schedule="base"),
+  play_env_cfg=two_stage_env_cfg(1, play=True, q25_schedule="base"),
+  rl_cfg=_two_stage_q100to70_runner_cfg(),
+  runner_cls=MjlabAmpOnPolicyRunner,
+)
+
 register_mjlab_task(
   task_id="Mjlab-Falling-Flat-PM1",
   env_cfg=pm1_flat_falling_env_cfg(),

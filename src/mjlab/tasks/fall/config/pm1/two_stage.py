@@ -36,7 +36,15 @@ def latest_direction_motions() -> list[str]:
   return result
 
 
-def two_stage_env_cfg(stage: int, play: bool = False):
+# Original AMP-branch base schedule: full Q25 torque first, then the deployed 70%.
+# Steps are env.common_step_counter (30 per iteration): 960000 = iteration 32000.
+BASE_Q25_STAGES = [
+  {"step": 0, "effort_limit": float(EFFORT_LIMIT_Q25)},
+  {"step": 960_000, "effort_limit": float(EFFORT_LIMIT_Q25) * 0.7},
+]
+
+
+def two_stage_env_cfg(stage: int, play: bool = False, q25_schedule: str = "half"):
   if stage not in (1, 2):
     raise ValueError("stage must be 1 or 2")
   cfg = pm1_flat_falling_env_cfg(
@@ -57,9 +65,15 @@ def two_stage_env_cfg(stage: int, play: bool = False):
     cfg.curriculum["q25_effort_limit"] = deepcopy(
       make_fall_env_cfg().curriculum["q25_effort_limit"]
     )
-  cfg.curriculum["q25_effort_limit"].params["effort_stages"] = [
-    {"step": 0, "effort_limit": float(EFFORT_LIMIT_Q25) * 0.5}
-  ]
+  if q25_schedule == "half":
+    cfg.curriculum["q25_effort_limit"].params["effort_stages"] = [
+      {"step": 0, "effort_limit": float(EFFORT_LIMIT_Q25) * 0.5}
+    ]
+  elif q25_schedule == "base":
+    cfg.curriculum["q25_effort_limit"].params["effort_stages"] = deepcopy(BASE_Q25_STAGES)
+    cfg.curriculum["q25_effort_limit"].params["sync_action_scale"] = True
+  else:
+    raise ValueError("q25_schedule must be 'half' or 'base'")
   # Reuse the already implemented from-scratch threshold curriculum. At stage-two
   # handoff the base has reached its final thresholds; do not rewind them.
   scratch = pm1_flat_falling_env_cfg(scratch_version=1)
