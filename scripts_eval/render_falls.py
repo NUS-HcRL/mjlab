@@ -12,7 +12,14 @@ from PIL import Image, ImageDraw, ImageFont
 os.environ.setdefault("MUJOCO_GL", "egl")
 mj = importlib.import_module("mu" + "joco")
 
-W, H, FPS, T0, T1 = 480, 360, 30, -0.5, 3.5
+W, H, FPS = 480, 360, 30
+T0, T1 = float(os.environ.get("RENDER_T0", -0.5)), float(os.environ.get("RENDER_T1", 3.5))
+SLOW = float(os.environ.get("RENDER_SLOW", 1.0))  # 2 = half speed
+# Trip step from sample_plan.md (center, half-size), keyed by walking direction in the tile label.
+TRIP_STEPS = {
+    "vx+1": ([1.5, 0.0, 0.075], [0.075, 5.0, 0.075]), "vx-1": ([-1.5, 0.0, 0.075], [0.075, 5.0, 0.075]),
+    "vy+1": ([0.0, 1.5, 0.075], [5.0, 0.075, 0.075]), "vy-1": ([0.0, -1.5, 0.075], [5.0, 0.075, 0.075]),
+}
 xml = glob.glob("/home/romoya-1/SpringWang/engineai_ros2_workspace/src/simulation/*/assets/resource/pm_v2_mesh.xml")[0]
 spec = mj.MjSpec.from_file(xml)
 tex = spec.add_texture(name="grid", type=mj.mjtTexture.mjTEXTURE_2D, builtin=mj.mjtBuiltin.mjBUILTIN_CHECKER,
@@ -51,6 +58,12 @@ def frame(a, t_sw, t, label):
     renderer.update_scene(data, camera=cam)
     scn = renderer.scene
     # dashed bounding box on the floor (xy envelope of all links)
+    step = next((v for k, v in TRIP_STEPS.items() if label.startswith("trip") and k in label), None)
+    if step is not None and scn.ngeom < scn.maxgeom:
+        g = scn.geoms[scn.ngeom]
+        mj.mjv_initGeom(g, mj.mjtGeom.mjGEOM_BOX, np.array(step[1]), np.array(step[0]), np.eye(3).flatten(),
+                        np.array([0.85, 0.55, 0.15, 1.0], dtype=np.float32))
+        scn.ngeom += 1
     corners = [(lo[0], lo[1]), (hi[0], lo[1]), (hi[0], hi[1]), (lo[0], hi[1])]
     for k in range(4):
         p0, p1 = np.array([*corners[k], 0.01]), np.array([*corners[(k + 1) % 4], 0.01])
@@ -81,7 +94,7 @@ def main():
         tiles.append((label, *load(run)))
     nrows = -(-len(tiles) // ncols)
     w = imageio.get_writer(out, fps=FPS, codec="libx264", quality=7, macro_block_size=8)
-    for t in np.arange(T0, T1, 1.0 / FPS):
+    for t in np.arange(T0, T1, 1.0 / FPS / SLOW):
         canvas = np.full((nrows * H, ncols * W, 3), 255, np.uint8)
         for k, (label, a, t_sw) in enumerate(tiles):
             r, c = divmod(k, ncols)
