@@ -249,15 +249,14 @@ def pm1_flat_falling_env_cfg(
   cfg.events["reset_base"].params["data_root_body_name"] = "LINK_BASE"
   # AMP: expert ``.npz`` only (do not mix with reset CSV pool above).
   if cfg.amp is not None:
+    # Base 39999 config (this commit) with only the AMP references swapped for the
+    # arm-propped set (2026-12-10, user-approved): handlift clips, Front_3 / LeftFront_3 /
+    # RightFront_3 propped on the elbow pads (head ~14-16 cm, chest ~11-13 cm above floor).
     cfg.amp.motion_file = [
-      "motion_file/pm_fall4:v0/Back_3_converted.npz",
-      "motion_file/pm_fall4:v0/Front_1_converted_50fps.npz",
-      "motion_file/pm_fall4:v0/Left_1_converted_50fps.npz",
-      "motion_file/pm_fall4:v0/Right_1_converted_50fps.npz",
-      "motion_file/pm_fall4:v0/LeftFront_1_converted_50fps.npz",
-      "motion_file/pm_fall4:v0/LeftBack_3_converted.npz",
-      "motion_file/pm_fall4:v0/RightFront_1_converted_50fps.npz",
-      "motion_file/pm_fall4:v0/RightBack_3_converted.npz",
+      f"motion_file/pm_fall4_armprop:v0/{n}.npz" for n in (
+        "Back_3_converted", "Front_3_converted", "Left_1_converted_50fps",
+        "Right_1_converted_50fps", "LeftFront_3_converted", "LeftBack_3_converted",
+        "RightFront_3_converted", "RightBack_3_converted")
     ]
   # PM1 IMU 传感器名与 G1 不同：imu_angular_velocity / imu_link_linear_velocity
   for group in ("policy", "critic"):
