@@ -529,6 +529,16 @@ def pm1_flat_falling_env_cfg(
         "motion_file/pm_fall4:v0/RightFront_1_converted_50fps.npz",
         "motion_file/pm_fall4:v0/RightBack_3_converted.npz",
       ]
+    elif amp_motion_set == 4:
+      # Arm-propped front falls (scripts_eval/prop_arms_reference.py, user-approved 2026-12-10):
+      # handlift set with Front_3 / LeftFront_3 / RightFront_3 raised on the elbow pads so the
+      # head ends ~14-16 cm and the chest ~11-13 cm above the floor (was 2.8 / 6.8 cm in Front_3).
+      cfg.amp.motion_file = [
+        f"motion_file/pm_fall4_armprop:v0/{n}.npz" for n in (
+          "Back_3_converted", "Front_3_converted", "Left_1_converted_50fps",
+          "Right_1_converted_50fps", "LeftFront_3_converted", "LeftBack_3_converted",
+          "RightFront_3_converted", "RightBack_3_converted")
+      ]
     else:
       raise ValueError(f"unknown amp_motion_set {amp_motion_set}")
   if ros2_physics:

@@ -267,6 +267,18 @@ register_mjlab_task(
   runner_cls=MjlabAmpOnPolicyRunner,
 )
 
+# Option-1 stage-one fine-tune of the arm-prop base (2026-12-10): ft12 environment (Scenario-8,
+# no pads) with the arm-propped references; frozen discriminator from the new base.
+_ARMPROP_S8 = dict(contact_peak_finetune=True, contact_peak_elbow_end_term_force=200.0,
+                   scenario_finetune=True, scenario_version=8, amp_motion_set=4)
+register_mjlab_task(
+  task_id="Mjlab-Falling-Flat-PM1-AMP-Contact-Peak-Finetune-Scenario-8-ArmProp",
+  env_cfg=pm1_flat_falling_env_cfg(**_ARMPROP_S8),
+  play_env_cfg=pm1_flat_falling_env_cfg(play=True, **_ARMPROP_S8),
+  rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
+  runner_cls=MjlabAmpOnPolicyRunner,
+)
+
 register_mjlab_task(
   task_id="Mjlab-Falling-Flat-PM1-AMP-Contact-Peak-Finetune-Scenario-9",
   env_cfg=pm1_flat_falling_env_cfg(
