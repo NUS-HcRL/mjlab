@@ -71,6 +71,9 @@ fig.text(.065,.106,'图示沿最终策略的实际继承链：ft8 → ft11 → f
 fig.text(.065,.077,'轮数按训练迭代／检查点编号统计；各微调阶段前 300 轮冻结 actor，因此不等于 actor 参数更新次数。',
          fontsize=10,color='#68798C')
 for suffix in ('png','pdf','svg'):
-    fig.savefig(out/f'ft12pads3_training_timeline.{suffix}',dpi=180,bbox_inches='tight',pad_inches=.25)
+    path=out/f'ft12pads3_training_timeline.{suffix}'
+    fig.savefig(path,dpi=180,bbox_inches='tight',pad_inches=.25)
+    if suffix=='svg':
+        path.write_text('\n'.join(line.rstrip() for line in path.read_text().splitlines())+'\n')
 plt.close(fig)
 print(out/'ft12pads3_training_timeline.png')
