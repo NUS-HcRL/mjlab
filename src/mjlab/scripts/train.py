@@ -480,6 +480,12 @@ def run_train(task_id: str, cfg: TrainConfig, log_dir: Path) -> None:
       runner.load(str(resume_path), load_optimizer=cfg.agent.load_optimizer)
     else:
       runner.load(str(resume_path))
+    if os.environ.get("MJLAB_RESUME_STEP_COUNTER") == "1":
+      # Continue the step-based curricula (push pulses, Q25 effort) where the checkpoint
+      # left them instead of restarting them at step 0.
+      steps = runner.current_learning_iteration * cfg.agent.num_steps_per_env
+      env.unwrapped.common_step_counter = steps
+      print(f"[INFO]: common_step_counter restored to {steps}")
 
   # Only write config files from rank 0 to avoid race conditions.
   if rank == 0:
