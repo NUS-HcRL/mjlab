@@ -124,6 +124,7 @@ def pm1_flat_falling_env_cfg(
   protector_pads: int = 0,
   amp_motion_set: int = 0,
   ros2_physics: bool = False,
+  early_upper_no_pads: bool = False,
 ) -> ManagerBasedRlEnvCfg:
   """Create PM1 flat terrain fall (joint-state tracking) configuration.
 
@@ -278,6 +279,31 @@ def pm1_flat_falling_env_cfg(
         ),
         weight=0.10,
       )
+
+  if early_upper_no_pads and not protector_pads:
+    # Without pads, the 2026-11-27 upper-list change (torso / hands / shoulder roll / elbow
+    # yaw dropped from lower_then_upper_contact) also dropped their early-contact penalty,
+    # which ft12 trained with. Restore it as penalty only (never rewarded), on the link
+    # sensor, same weight / params as the old term and as Pads3 (2026-12-13).
+    ltu = cfg.rewards["lower_then_upper_contact"].func
+    cfg.rewards["early_upper_contact"] = RewardTermCfg(
+      func=mdp.EarlyUpperContactPenalty(
+        pad_sensor_name="body_contact_force",
+        body_sensor_name="body_contact_force",
+        lower_pad_names=tuple(ltu.lower_body_names),
+        early_body_names=(
+          "LINK_TORSO_YAW", "LINK_ELBOW_END_L", "LINK_ELBOW_END_R",
+          "LINK_SHOULDER_ROLL_L", "LINK_SHOULDER_ROLL_R",
+          "LINK_ELBOW_YAW_L", "LINK_ELBOW_YAW_R",
+        ),
+        min_delay_s=ltu.min_delay_s,
+        min_lower_contact_force=ltu.min_lower_contact_force,
+        early_penalty=ltu.early_upper_penalty,
+        early_force_scale=ltu.early_upper_force_scale,
+        max_force=ltu.max_upper_force,
+      ),
+      weight=cfg.rewards["lower_then_upper_contact"].weight,
+    )
 
   if ros2_physics:
     cfg.actions["joint_pos"] = _ros2_joint_pos_action(cfg.actions["joint_pos"])

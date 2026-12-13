@@ -279,6 +279,17 @@ register_mjlab_task(
   runner_cls=MjlabAmpOnPolicyRunner,
 )
 
+# Same, plus the early torso / hand contact penalty that ft12 had (lost with the 11-27
+# upper-list change for no-pad tasks).
+_ARMPROP_S8_EUP = dict(_ARMPROP_S8, early_upper_no_pads=True)
+register_mjlab_task(
+  task_id="Mjlab-Falling-Flat-PM1-AMP-Contact-Peak-Finetune-Scenario-8-ArmProp-EUP",
+  env_cfg=pm1_flat_falling_env_cfg(**_ARMPROP_S8_EUP),
+  play_env_cfg=pm1_flat_falling_env_cfg(play=True, **_ARMPROP_S8_EUP),
+  rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
+  runner_cls=MjlabAmpOnPolicyRunner,
+)
+
 register_mjlab_task(
   task_id="Mjlab-Falling-Flat-PM1-AMP-Contact-Peak-Finetune-Scenario-9",
   env_cfg=pm1_flat_falling_env_cfg(
