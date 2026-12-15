@@ -53,7 +53,7 @@ hit = F >= 400
 # count hits as rising edges (separated events)
 edges = hit & ~np.vstack([np.zeros((1, hit.shape[1]), bool), hit[:-1]])
 wins = [(0, 1), (1, 3), (3, 5), (5, roll_s)]
-print(f"== {ck}  steps={n} dt={env.step_dt}  early-done(nonfinite/invalid)={done.mean():.3f}")
+print(f"== {ck}  steps={n} dt={env.step_dt}  early-done(nonfinite/invalid)={done.float().mean().item():.3f}")
 print(f"  {'cat':10s} {'n':>5s} " + " ".join(f"hit[{a}-{b:g}s]" for a, b in wins) + "  hits/env>2s  torsoZstd3s+  pelvisZ>3s")
 for k, m in cats.items():
   row = [hit[(t > a) & (t <= b)][:, m].any(0).mean() for a, b in wins]

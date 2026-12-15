@@ -57,7 +57,7 @@ if a.ros2_geom or a.ros2_contact:
   cfg.sim.nconmax = 120
 rb = cfg.events["reset_base"].params
 rb["data_probability"] = 0.0
-for k in ("push_robot", "slip_friction") + (() if a.takeover else ("push_force_pulse",)):
+for k in ("push_robot", "slip_friction") + (() if (a.takeover and not a.body_frame) else ("push_force_pulse",)):
   cfg.events.pop(k, None)
 if a.takeover:
   # every env starts from a recorded ros2 takeover state; residual push replayed by push_force_pulse
@@ -87,6 +87,12 @@ if a.takeover:
   da = torch.atan2(dw[:, 1], dw[:, 0])  # world-frame push direction (robot yaw ~0 in ros2 logs)
   di = torch.round(torch.remainder(da, 2 * math.pi) / (math.pi / 4)).long() % 8
 th = yaw + ang[di]
+if a.takeover and a.body_frame:
+  # ros2 pushes in the torso frame: horizontal (+-200,0,0)-style vector in body axes for the
+  # remaining push time recorded in the takeover row; rotates with the torso as it falls.
+  resid = getattr(env, "_fall_push_residual_s").clone()
+  rel = da - yaw
+  f_local_to = torch.stack([torch.cos(rel), torch.sin(rel), torch.zeros_like(rel)], -1) * a.force
 fvec = torch.stack([torch.cos(th), torch.sin(th), torch.zeros_like(th)], -1) * a.force
 peak = {g: torch.zeros(env.num_envs, device=dev) for g in groups}
 alive = torch.ones(env.num_envs, dtype=torch.bool, device=dev)
@@ -97,6 +103,11 @@ sh_max = torch.zeros(env.num_envs, device=dev); hand_far = torch.zeros(env.num_e
 push_steps = int(round(a.push_s / 0.02))
 with torch.no_grad():
   for t in range(int(a.seconds / 0.02)):
+    if a.takeover and a.body_frame:
+      from mjlab.utils.lab_api.math import quat_apply as _qa
+      fw = _qa(rob.data.body_link_quat_w[:, torso[0]], f_local_to)
+      fw = torch.where((t * 0.02 < resid).unsqueeze(-1), fw, torch.zeros_like(fw))
+      rob.write_external_wrench_to_sim(fw.unsqueeze(1), torch.zeros_like(fw).unsqueeze(1), body_ids=torso)
     if not a.takeover:
       if a.body_frame:
         if t == 0:
