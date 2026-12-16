@@ -804,3 +804,15 @@ register_mjlab_task(
   rl_cfg=pm1_falling_amp_contact_peak_finetune_sym_runner_cfg(),
   runner_cls=MjlabAmpOnPolicyRunner,
 )
+
+
+# 12-16 ablation (post-landing fidgeting): apft without body_envelope. Pair with
+# --agent.algorithm.freeze-discriminator False for the unfrozen-discriminator arms.
+_ARMPROP_S8_NOENV = dict(_ARMPROP_S8, drop_body_envelope=True)
+register_mjlab_task(
+  task_id="Mjlab-Falling-Flat-PM1-AMP-Contact-Peak-Finetune-Scenario-8-ArmProp-NoEnv",
+  env_cfg=pm1_flat_falling_env_cfg(**_ARMPROP_S8_NOENV),
+  play_env_cfg=pm1_flat_falling_env_cfg(play=True, **_ARMPROP_S8_NOENV),
+  rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
+  runner_cls=MjlabAmpOnPolicyRunner,
+)

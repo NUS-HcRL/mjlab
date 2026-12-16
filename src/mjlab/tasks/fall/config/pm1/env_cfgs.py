@@ -125,6 +125,7 @@ def pm1_flat_falling_env_cfg(
   amp_motion_set: int = 0,
   ros2_physics: bool = False,
   early_upper_no_pads: bool = False,
+  drop_body_envelope: bool = False,
 ) -> ManagerBasedRlEnvCfg:
   """Create PM1 flat terrain fall (joint-state tracking) configuration.
 
@@ -609,6 +610,10 @@ def pm1_flat_falling_env_cfg(
         cfg.curriculum.pop("q25_effort_limit", None)
     cfg.events["reset_base"].params["data_probability"] = 0.0
 
+  if drop_body_envelope:
+    # 12-16 ablation: base has no body_envelope; with it the fine-tune curls the legs while
+    # lying supine and rocks (post-landing torso slaps in ros2). Drop it, keep feet_spread.
+    cfg.rewards.pop("body_envelope", None)
   return cfg
 
 
