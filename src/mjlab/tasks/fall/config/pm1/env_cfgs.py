@@ -126,6 +126,8 @@ def pm1_flat_falling_env_cfg(
   ros2_physics: bool = False,
   early_upper_no_pads: bool = False,
   drop_body_envelope: bool = False,
+  torso_termination_force: float | None = None,
+  episode_length_s: float | None = None,
 ) -> ManagerBasedRlEnvCfg:
   """Create PM1 flat terrain fall (joint-state tracking) configuration.
 
@@ -614,6 +616,15 @@ def pm1_flat_falling_env_cfg(
     # 12-16 ablation: base has no body_envelope; with it the fine-tune curls the legs while
     # lying supine and rocks (post-landing torso slaps in ros2). Drop it, keep feet_spread.
     cfg.rewards.pop("body_envelope", None)
+  if torso_termination_force is not None:
+    # 12-19: apdiscne rolls from side-lying onto its back post-landing with 550-600 N torso
+    # contact, just under the 600 N training termination but over the 400 N acceptance limit.
+    cfg.terminations["forbidden_body_contact_force"].params["body_force_thresholds"][
+      "LINK_TORSO_YAW"
+    ] = torso_termination_force
+  if episode_length_s is not None:
+    # 12-19: half of those torso hits come after 3 s (ros2 runs 10 s, training 5 s).
+    cfg.episode_length_s = episode_length_s
   return cfg
 
 

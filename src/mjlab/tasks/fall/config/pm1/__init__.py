@@ -816,3 +816,14 @@ register_mjlab_task(
   rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
   runner_cls=MjlabAmpOnPolicyRunner,
 )
+
+# 12-19: NoEnv + torso termination at the acceptance limit (400 N) + 8 s episodes, so the
+# post-landing roll onto the back (550-600 N, 1-5 s) is terminated in training.
+_ARMPROP_S8_NOENV_T400 = dict(_ARMPROP_S8_NOENV, torso_termination_force=400.0, episode_length_s=8.0)
+register_mjlab_task(
+  task_id="Mjlab-Falling-Flat-PM1-AMP-Contact-Peak-Finetune-Scenario-8-ArmProp-NoEnv-T400",
+  env_cfg=pm1_flat_falling_env_cfg(**_ARMPROP_S8_NOENV_T400),
+  play_env_cfg=pm1_flat_falling_env_cfg(play=True, **_ARMPROP_S8_NOENV_T400),
+  rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
+  runner_cls=MjlabAmpOnPolicyRunner,
+)
