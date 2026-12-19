@@ -128,6 +128,7 @@ def pm1_flat_falling_env_cfg(
   drop_body_envelope: bool = False,
   torso_termination_force: float | None = None,
   torso_penalty_force: float | None = None,
+  pads_hardware_only: bool = False,
   episode_length_s: float | None = None,
 ) -> ManagerBasedRlEnvCfg:
   """Create PM1 flat terrain fall (joint-state tracking) configuration.
@@ -263,6 +264,8 @@ def pm1_flat_falling_env_cfg(
     if contact_peak_finetune or scratch_version > 0:
       pad_contact_cfg.peak_force_substeps = cfg.decimation
     cfg.scene.sensors = cfg.scene.sensors + (pad_contact_cfg,)
+  if protector_pads and not pads_hardware_only:
+    # (pads_hardware_only, 12-20: keep the stage-1 rewards, pads change only the robot model)
     ltu = cfg.rewards["lower_then_upper_contact"].func
     ltu.sensor_name = "pad_contact_force"
     ltu.lower_body_names = leg_pad_geoms

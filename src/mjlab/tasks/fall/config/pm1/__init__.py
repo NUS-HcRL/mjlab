@@ -851,3 +851,15 @@ register_mjlab_task(
   rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
   runner_cls=MjlabAmpOnPolicyRunner,
 )
+
+# 12-20: aptpads (T250-Pads3) was 19 (S2 0, but trips 10: delayed sideways fall then torso slam).
+# Pads as hardware only: protector geometry, stage-1 rewards unchanged (no pad-geom contact order,
+# no extra early-upper penalty).
+_ARMPROP_S8_NOENV_T250_PADHW = dict(_ARMPROP_S8_NOENV_T250, protector_pads=3, pads_hardware_only=True)
+register_mjlab_task(
+  task_id="Mjlab-Falling-Flat-PM1-AMP-Contact-Peak-Finetune-Scenario-8-ArmProp-NoEnv-T250-PadHW",
+  env_cfg=pm1_flat_falling_env_cfg(**_ARMPROP_S8_NOENV_T250_PADHW),
+  play_env_cfg=pm1_flat_falling_env_cfg(play=True, **_ARMPROP_S8_NOENV_T250_PADHW),
+  rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
+  runner_cls=MjlabAmpOnPolicyRunner,
+)
