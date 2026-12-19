@@ -840,3 +840,14 @@ register_mjlab_task(
   rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
   runner_cls=MjlabAmpOnPolicyRunner,
 )
+
+# 12-19 stage 2 (pads) on top of apt250 (stage 1 best, 14): same task + ros2 protector pads
+# and the Pads3 contact-order terms, as ft12 -> ft12pads3.
+_ARMPROP_S8_NOENV_T250_PADS3 = dict(_ARMPROP_S8_NOENV_T250, protector_pads=3)
+register_mjlab_task(
+  task_id="Mjlab-Falling-Flat-PM1-AMP-Contact-Peak-Finetune-Scenario-8-ArmProp-NoEnv-T250-Pads3",
+  env_cfg=pm1_flat_falling_env_cfg(**_ARMPROP_S8_NOENV_T250_PADS3),
+  play_env_cfg=pm1_flat_falling_env_cfg(play=True, **_ARMPROP_S8_NOENV_T250_PADS3),
+  rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
+  runner_cls=MjlabAmpOnPolicyRunner,
+)
