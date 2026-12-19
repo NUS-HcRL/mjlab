@@ -827,3 +827,16 @@ register_mjlab_task(
   rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
   runner_cls=MjlabAmpOnPolicyRunner,
 )
+
+# 12-19: apt400 slip torso peaks sit at 400-500 N in ros2 (just over the limit); ros2 reads
+# ~1.1-1.25x the mjlab force, so terminate torso at 250 N and penalize from 150 N.
+_ARMPROP_S8_NOENV_T250 = dict(
+  _ARMPROP_S8_NOENV, torso_termination_force=250.0, torso_penalty_force=150.0, episode_length_s=8.0
+)
+register_mjlab_task(
+  task_id="Mjlab-Falling-Flat-PM1-AMP-Contact-Peak-Finetune-Scenario-8-ArmProp-NoEnv-T250",
+  env_cfg=pm1_flat_falling_env_cfg(**_ARMPROP_S8_NOENV_T250),
+  play_env_cfg=pm1_flat_falling_env_cfg(play=True, **_ARMPROP_S8_NOENV_T250),
+  rl_cfg=pm1_falling_amp_contact_peak_finetune_runner_cfg(),
+  runner_cls=MjlabAmpOnPolicyRunner,
+)

@@ -127,6 +127,7 @@ def pm1_flat_falling_env_cfg(
   early_upper_no_pads: bool = False,
   drop_body_envelope: bool = False,
   torso_termination_force: float | None = None,
+  torso_penalty_force: float | None = None,
   episode_length_s: float | None = None,
 ) -> ManagerBasedRlEnvCfg:
   """Create PM1 flat terrain fall (joint-state tracking) configuration.
@@ -622,6 +623,13 @@ def pm1_flat_falling_env_cfg(
     cfg.terminations["forbidden_body_contact_force"].params["body_force_thresholds"][
       "LINK_TORSO_YAW"
     ] = torso_termination_force
+  if torso_penalty_force is not None:
+    # 12-19: apt400 (termination 400 N) keeps slip torso contacts at 400-500 N in ros2
+    # (mjlab ~400 N; the ros2 mesh contact reads higher). Penalize torso contact earlier.
+    fr = cfg.rewards.get("forbidden_contact_force_penalty")
+    if fr is not None:
+      fr.func.body_force_thresholds = {
+        **fr.func.body_force_thresholds, "LINK_TORSO_YAW": torso_penalty_force}
   if episode_length_s is not None:
     # 12-19: half of those torso hits come after 3 s (ros2 runs 10 s, training 5 s).
     cfg.episode_length_s = episode_length_s
